@@ -1,0 +1,575 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package server
+
+import (
+	"bytes"
+	"embed"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dellarb/quollcall/protocol"
+)
+
+//go:embed web/*
+var assets embed.FS
+
+var dashboard = template.Must(template.New("dashboard").Funcs(template.FuncMap{
+	"stamp": stamp, "short": func(s string) string { return s[:min(len(s), 12)] },
+	"json": jsonText, "join": strings.Join, "value": metricValue,
+	"options":  func(values ...string) []string { return values },
+	"settings": settingFields, "yesno": func(v *bool) string {
+		if v == nil {
+			return ""
+		}
+		return strconv.FormatBool(*v)
+	},
+	"plot": pointPlot, "histogram": countPlot,
+}).ParseFS(assets, "web/*.html"))
+
+type dashboardView struct {
+	Page, Title, CSRF, Base, Secret string
+	Product                         Product
+	Products                        []Product
+	Global                          Settings
+	Window                          Window
+	Query                           url.Values
+	Labels                          []string
+	Overview                        Overview
+	Metrics                         []Metric
+	Metric                          MetricReport
+	Headlines                       []MetricReport
+	Errors                          []ErrorSummary
+	Installations                   []Installation
+	Installation                    Installation
+	History                         []Snapshot
+	Feedback                        []FeedbackItem
+	Message                         FeedbackItem
+	Tokens                          []Token
+	Prev, Next                      string
+}
+
+func (a *Admin) html(w http.ResponseWriter, v dashboardView) error {
+	v.CSRF = a.csrf
+	if v.Product.Slug != "" {
+		v.Base = "/products/" + v.Product.Slug
+	}
+	if v.Query == nil {
+		v.Query = url.Values{}
+	}
+	var b bytes.Buffer
+	if err := dashboard.ExecuteTemplate(&b, "layout", v); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(b.Bytes())
+	return nil
+}
+
+func (a *Admin) uiRoutes() {
+	register := func(pattern string, f func(http.ResponseWriter, *http.Request) error) {
+		a.uiMux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			if err := f(w, r); err != nil {
+				adminError(w, err, false)
+			}
+		})
+	}
+	register("GET /assets/style.css", func(w http.ResponseWriter, r *http.Request) error {
+		css, err := assets.ReadFile("web/style.css")
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Write(css)
+		return nil
+	})
+	register("GET /{$}", func(w http.ResponseWriter, r *http.Request) error {
+		products, err := a.store.products(r.Context())
+		if err != nil {
+			return err
+		}
+		settings, err := a.store.defaults(r.Context())
+		if err != nil {
+			return err
+		}
+		tokens, err := a.store.tokens(r.Context())
+		if err != nil {
+			return err
+		}
+		return a.html(w, dashboardView{Page: "home", Title: "Products", Products: products, Global: settings, Tokens: tokens})
+	})
+	register("POST /products", func(w http.ResponseWriter, r *http.Request) error {
+		p := Product{Slug: strings.TrimSpace(r.PostForm.Get("slug")), Name: strings.TrimSpace(r.PostForm.Get("name"))}
+		if err := a.store.saveProduct(r.Context(), p, true); err != nil {
+			return err
+		}
+		http.Redirect(w, r, "/products/"+p.Slug+"/settings", 303)
+		return nil
+	})
+	register("POST /settings", func(w http.ResponseWriter, r *http.Request) error {
+		s, err := settingsForm(r.PostForm)
+		if err != nil {
+			return err
+		}
+		if err = a.store.saveDefaults(r.Context(), s); err != nil {
+			return err
+		}
+		http.Redirect(w, r, "/#defaults", 303)
+		return nil
+	})
+	register("POST /tokens", func(w http.ResponseWriter, r *http.Request) error {
+		var expiry *int64
+		if value := r.PostForm.Get("expires"); value != "" {
+			t, err := time.Parse(time.DateOnly, value)
+			if err != nil {
+				return errInvalid
+			}
+			expiry = ptr(t.UnixMilli())
+		}
+		token, err := a.store.createToken(r.Context(), strings.TrimSpace(r.PostForm.Get("name")), r.PostForm.Get("write") == "1", expiry)
+		if err != nil {
+			return err
+		}
+		return a.html(w, dashboardView{Page: "secret", Title: "API token", Secret: token})
+	})
+	register("POST /tokens/{id}/revoke", func(w http.ResponseWriter, r *http.Request) error {
+		if !protocol.ID.MatchString(r.PathValue("id")) {
+			return errInvalid
+		}
+		if err := a.store.revokeToken(r.Context(), r.PathValue("id")); err != nil {
+			return err
+		}
+		http.Redirect(w, r, "/#tokens", 303)
+		return nil
+	})
+
+	product := func(method, pattern string, f func(http.ResponseWriter, *http.Request, Product) error) {
+		register(method+" /products/{product}"+pattern, func(w http.ResponseWriter, r *http.Request) error {
+			p, err := a.store.product(r.Context(), r.PathValue("product"))
+			if err != nil {
+				return err
+			}
+			return f(w, r, p)
+		})
+	}
+	product("GET", "", a.productPage)
+	product("GET", "/{section}", a.productPage)
+	product("POST", "/settings", func(w http.ResponseWriter, r *http.Request, p Product) error {
+		settings, err := settingsForm(r.PostForm)
+		if err != nil {
+			return err
+		}
+		p.Name, p.Settings = strings.TrimSpace(r.PostForm.Get("name")), settings
+		if err := a.store.saveProduct(r.Context(), p, false); err != nil {
+			return err
+		}
+		http.Redirect(w, r, "/products/"+p.Slug+"/settings", 303)
+		return nil
+	})
+	product("GET", "/installations/{fingerprint}", a.installationPage)
+	product("POST", "/installations/{fingerprint}", a.installationUpdate)
+	product("GET", "/metrics/{metric}", a.metricPage)
+	product("POST", "/metrics/{metric}", a.metricUpdate)
+	product("GET", "/feedback/{id}", a.feedbackPage)
+	product("POST", "/feedback/{id}", a.feedbackUpdate)
+	product("GET", "/export/{table}", a.export)
+}
+
+func (a *Admin) productPage(w http.ResponseWriter, r *http.Request, p Product) error {
+	ctx, query := r.Context(), r.URL.Query()
+	view := dashboardView{Product: p, Page: r.PathValue("section"), Query: query, Title: p.Name}
+	page, err := parsePage(query)
+	if err != nil {
+		return err
+	}
+	switch view.Page {
+	case "":
+		view.Page = "overview"
+		fallthrough
+	case "overview":
+		view.Window, err = parseWindow(query, a.store.now())
+		if err != nil {
+			return err
+		}
+		view.Labels, err = a.store.labels(ctx, p.Slug)
+		if err != nil {
+			return err
+		}
+		settings, err := effective(ctx, a.store.db, p.Settings)
+		if err != nil {
+			return err
+		}
+		view.Overview, err = a.store.overview(ctx, p.Slug, view.Window, settings)
+		if err != nil {
+			return err
+		}
+		metrics, err := a.store.metrics(ctx, p.Slug)
+		if err != nil {
+			return err
+		}
+		for _, m := range metrics {
+			if m.Headline && m.Aggregation != "" {
+				report, err := a.store.metricReport(ctx, p.Slug, view.Window, settings.HeadlineEnvs, m, Page{})
+				if err != nil {
+					return err
+				}
+				view.Headlines = append(view.Headlines, report)
+			}
+		}
+	case "settings":
+	case "installations":
+		env := query.Get("environment")
+		if env != "" && !protocol.Label.MatchString(env) {
+			return errInvalid
+		}
+		view.Labels, err = a.store.labels(ctx, p.Slug)
+		if err != nil {
+			return err
+		}
+		view.Installations, err = a.store.installations(ctx, p.Slug, env, page)
+		view.Prev, view.Next = pageLinks(r, page, len(view.Installations))
+	case "metrics":
+		view.Metrics, err = a.store.metrics(ctx, p.Slug)
+	case "errors":
+		view.Window, err = parseWindow(query, a.store.now())
+		if err != nil {
+			return err
+		}
+		view.Labels, err = a.store.labels(ctx, p.Slug)
+		if err != nil {
+			return err
+		}
+		code := query.Get("code")
+		if code != "" && !protocol.Name.MatchString(code) {
+			return errInvalid
+		}
+		view.Errors, err = a.store.errorsReport(ctx, p.Slug, view.Window, code)
+	case "feedback":
+		f, err := feedbackFilter(query)
+		if err != nil {
+			return err
+		}
+		view.Feedback, err = a.store.feedback(ctx, p.Slug, f, page)
+		if err != nil {
+			return err
+		}
+		view.Prev, view.Next = pageLinks(r, page, len(view.Feedback))
+	default:
+		return deny(404, "not_found")
+	}
+	if err != nil {
+		return err
+	}
+	return a.html(w, view)
+}
+
+func (a *Admin) installationPage(w http.ResponseWriter, r *http.Request, p Product) error {
+	ctx, fp := r.Context(), r.PathValue("fingerprint")
+	page, err := parsePage(r.URL.Query())
+	if err != nil || !validFingerprint(fp) {
+		return errInvalid
+	}
+	i, err := a.store.installation(ctx, p.Slug, fp)
+	if err != nil {
+		return err
+	}
+	history, err := a.store.history(ctx, p.Slug, fp, page)
+	if err != nil {
+		return err
+	}
+	prev, next := pageLinks(r, page, len(history))
+	return a.html(w, dashboardView{Page: "installation", Title: "Installation", Product: p, Installation: i, History: history, Prev: prev, Next: next})
+}
+
+func (a *Admin) installationUpdate(w http.ResponseWriter, r *http.Request, p Product) error {
+	ctx, fp := r.Context(), r.PathValue("fingerprint")
+	if !validFingerprint(fp) {
+		return errInvalid
+	}
+	switch r.PostForm.Get("op") {
+	case "delete":
+		if err := a.store.deleteInstallation(ctx, p.Slug, fp); err != nil {
+			return err
+		}
+		http.Redirect(w, r, "/products/"+p.Slug+"/installations", 303)
+		return nil
+	case "save":
+		edit := InstallationEdit{Blocked: ptr(r.PostForm.Get("blocked") == "1"), Excluded: ptr(r.PostForm.Get("excluded") == "1"), Note: ptr(r.PostForm.Get("note"))}
+		if err := a.store.editInstallation(ctx, p.Slug, fp, edit); err != nil {
+			return err
+		}
+	default:
+		return errInvalid
+	}
+	http.Redirect(w, r, r.URL.Path, 303)
+	return nil
+}
+
+func (a *Admin) feedbackPage(w http.ResponseWriter, r *http.Request, p Product) error {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	f, err := a.store.feedbackItem(r.Context(), p.Slug, id)
+	if err != nil {
+		return err
+	}
+	return a.html(w, dashboardView{Page: "message", Title: "Feedback", Product: p, Message: f})
+}
+
+func (a *Admin) feedbackUpdate(w http.ResponseWriter, r *http.Request, p Product) error {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	switch r.PostForm.Get("op") {
+	case "delete":
+		if err := a.store.deleteFeedback(ctx, p.Slug, id); err != nil {
+			return err
+		}
+		http.Redirect(w, r, "/products/"+p.Slug+"/feedback", 303)
+		return nil
+	case "save":
+		edit := FeedbackEdit{Status: ptr(r.PostForm.Get("status")), Priority: ptr(r.PostForm.Get("priority")),
+			Tags: ptr(labelsFrom(r.PostForm.Get("tags"))), Notes: ptr(r.PostForm.Get("notes"))}
+		if err := a.store.editFeedback(ctx, p.Slug, id, edit); err != nil {
+			return err
+		}
+	default:
+		return errInvalid
+	}
+	http.Redirect(w, r, r.URL.Path, 303)
+	return nil
+}
+
+func (a *Admin) metricPage(w http.ResponseWriter, r *http.Request, p Product) error {
+	query := r.URL.Query()
+	page, err := parsePage(query)
+	if err != nil {
+		return err
+	}
+	window, err := parseWindow(query, a.store.now())
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	m, err := a.store.metric(ctx, p.Slug, r.PathValue("metric"))
+	if err != nil {
+		return err
+	}
+	labels, err := a.store.labels(ctx, p.Slug)
+	if err != nil {
+		return err
+	}
+	report, err := a.store.metricReport(ctx, p.Slug, window, nil, m, page)
+	if err != nil {
+		return err
+	}
+	prev, next := pageLinks(r, page, len(report.History))
+	return a.html(w, dashboardView{Page: "metric", Title: m.Name, Product: p, Window: window, Query: query, Metric: report, Labels: labels, Prev: prev, Next: next})
+}
+
+func (a *Admin) metricUpdate(w http.ResponseWriter, r *http.Request, p Product) error {
+	f := r.PostForm
+	m := Metric{Name: r.PathValue("metric"), Kind: f.Get("kind"), DisplayName: f.Get("display_name"), Enabled: f.Get("enabled") == "1",
+		Headline: f.Get("headline") == "1", Persistent: f.Get("persistent") == "1", Format: f.Get("format"), Chart: f.Get("chart"),
+		Aggregation: f.Get("aggregation"), Categories: labelsFrom(f.Get("categories"))}
+	if m.Name == "_allowlist" {
+		m = Metric{Name: strings.TrimSpace(f.Get("name")), Kind: "category", Enabled: true, Format: "number", Chart: "distribution", Categories: m.Categories}
+	}
+	if err := a.store.saveMetric(r.Context(), p.Slug, m); err != nil {
+		return err
+	}
+	http.Redirect(w, r, "/products/"+p.Slug+"/metrics/"+m.Name, 303)
+	return nil
+}
+
+func pageLinks(r *http.Request, p Page, n int) (prev, next string) {
+	q := r.URL.Query()
+	makeLink := func(at int) string { q.Set("offset", strconv.Itoa(at)); return r.URL.Path + "?" + q.Encode() }
+	if p.Offset > 0 {
+		prev = makeLink(max(0, p.Offset-p.Limit))
+	}
+	if n == p.Limit && p.Offset+p.Limit <= 100_000 {
+		next = makeLink(p.Offset + p.Limit)
+	}
+	return
+}
+
+type settingsField struct {
+	Key, Label, Value string
+	Min, Max          int
+}
+
+func settingFields(s Settings) []settingsField {
+	values := []*int{s.Proof, s.TelemetryRate, s.FeedbackRate, s.NewIPRate, s.FeedbackIPRate, s.TelemetryDays, s.IdentityDays, s.FeedbackDays, s.InactiveDays}
+	fields := []settingsField{
+		{Key: "proof", Label: "New identity proof bits", Min: 0, Max: 26},
+		{Key: "telemetry_rate", Label: "Reports per identity / hour", Min: 1, Max: 60},
+		{Key: "feedback_rate", Label: "Feedback per identity / hour", Min: 1, Max: 60},
+		{Key: "registration_ip_rate", Label: "New identities per IP / hour", Min: 1, Max: 60},
+		{Key: "feedback_ip_rate", Label: "Feedback per IP / hour", Min: 1, Max: 60},
+		{Key: "telemetry_days", Label: "Telemetry retention days", Min: 1, Max: 730},
+		{Key: "identity_days", Label: "Identity retention days", Min: 1, Max: 730},
+		{Key: "feedback_days", Label: "Feedback retention days", Min: 1, Max: 730},
+		{Key: "inactive_days", Label: "Inactive after days", Min: 1, Max: 365},
+	}
+	for i, v := range values {
+		if v != nil {
+			fields[i].Value = strconv.Itoa(*v)
+		}
+	}
+	return fields
+}
+
+func labelsFrom(raw string) []string {
+	return strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r' })
+}
+
+func settingsForm(values url.Values) (Settings, error) {
+	var s Settings
+	// HTML fields share the typed representation and bounds used by the API.
+	input := map[string]any{}
+	for _, f := range settingFields(s) {
+		if raw := values.Get(f.Key); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < f.Min || n > f.Max {
+				return s, errInvalid
+			}
+			input[f.Key] = n
+		}
+	}
+	for _, key := range []string{"telemetry", "feedback"} {
+		if raw := values.Get(key); raw != "" {
+			if !in(raw, "true", "false") {
+				return s, errInvalid
+			}
+			input[key] = raw == "true"
+		}
+	}
+	for _, key := range []string{"headline_environments", "feedback_types"} {
+		if labels := labelsFrom(values.Get(key)); len(labels) > 0 {
+			input[key] = labels
+		}
+	}
+	if err := json.Unmarshal([]byte(jsonText(input)), &s); err != nil {
+		return s, errInvalid
+	}
+	return s, nil
+}
+
+func (a *Admin) export(w http.ResponseWriter, r *http.Request, p Product) error {
+	page, err := parsePage(r.URL.Query())
+	if err != nil {
+		return err
+	}
+	table := r.PathValue("table")
+	var header []string
+	var rows [][]string
+	switch table {
+	case "installations":
+		env := r.URL.Query().Get("environment")
+		if env != "" && !protocol.Label.MatchString(env) {
+			return errInvalid
+		}
+		items, err := a.store.installations(r.Context(), p.Slug, env, page)
+		if err != nil {
+			return err
+		}
+		header = []string{"fingerprint", "version", "environment", "platform", "first_telemetry_utc", "last_telemetry_utc", "blocked", "excluded"}
+		for _, x := range items {
+			rows = append(rows, []string{x.Fingerprint, x.Version, x.Environment, x.Platform, stamp(x.FirstTelemetry), stamp(x.LastTelemetry), strconv.FormatBool(x.Blocked), strconv.FormatBool(x.Excluded)})
+		}
+	case "feedback":
+		filter, err := feedbackFilter(r.URL.Query())
+		if err != nil {
+			return err
+		}
+		items, err := a.store.feedback(r.Context(), p.Slug, filter, page)
+		if err != nil {
+			return err
+		}
+		header = []string{"id", "type", "received_utc", "subject", "message", "reply_email", "status", "priority", "tags", "notes"}
+		for _, f := range items {
+			rows = append(rows, []string{strconv.FormatInt(f.ID, 10), f.Type, stamp(f.Received), f.Subject, f.Message, f.ReplyEmail, f.Status, f.Priority, strings.Join(f.Tags, ","), f.Notes})
+		}
+	case "metrics":
+		items, err := a.store.metrics(r.Context(), p.Slug)
+		if err != nil {
+			return err
+		}
+		header = []string{"name", "kind", "display_name", "first_seen_utc", "last_seen_utc", "aggregation"}
+		for _, m := range items {
+			rows = append(rows, []string{m.Name, m.Kind, m.DisplayName, stamp(m.First), stamp(m.Last), m.Aggregation})
+		}
+	default:
+		return deny(404, "not_found")
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", p.Slug+"-"+table+".csv"))
+	out := csv.NewWriter(w)
+	out.Write(header)
+	for _, row := range rows {
+		for i := range row {
+			row[i] = csvSafe(row[i])
+		}
+		out.Write(row)
+	}
+	out.Flush()
+	return nil
+}
+
+func stamp(v any) string {
+	var ms int64
+	switch t := v.(type) {
+	case int64:
+		ms = t
+	case *int64:
+		if t != nil {
+			ms = *t
+		}
+	}
+	if ms == 0 {
+		return "—"
+	}
+	return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04Z")
+}
+
+func metricValue(m Measure, definition Metric) string {
+	if m.Category != nil {
+		return *m.Category
+	}
+	if m.Number == nil {
+		return "—"
+	}
+	if definition.Kind == "boolean" && definition.Aggregation != "percentage" {
+		return strconv.FormatBool(*m.Number != 0)
+	}
+	x := *m.Number
+	switch {
+	case definition.Format == "percentage" || definition.Aggregation == "percentage":
+		return fmt.Sprintf("%.4g%%", x)
+	case definition.Format == "duration":
+		return fmt.Sprintf("%.4g s", x)
+	case definition.Format == "bytes":
+		unit := "B"
+		for _, next := range []string{"KiB", "MiB", "GiB", "TiB", "PiB"} {
+			if x < 1024 && x > -1024 {
+				break
+			}
+			x /= 1024
+			unit = next
+		}
+		return fmt.Sprintf("%.4g %s", x, unit)
+	default:
+		return fmt.Sprintf("%.6g", x)
+	}
+}

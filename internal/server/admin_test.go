@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package server
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dellarb/quollcall/protocol"
+)
+
+const testUser = "operator"
+const testPassword = "a-test-password-for-fixtures"
+const testOrigin = "https://admin.example"
+
+func adminFixture(t testing.TB, s *Store) *Admin {
+	t.Helper()
+	hash, err := HashPassword([]byte(testPassword))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewAdmin(s, testUser, hash, testOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func uiRequest(method, path string, form url.Values) *http.Request {
+	r := httptest.NewRequest(method, testOrigin+path, strings.NewReader(form.Encode()))
+	r.SetBasicAuth(testUser, testPassword)
+	if method == "POST" {
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", testOrigin)
+	}
+	return r
+}
+
+func bearerRequest(method, path, token, body string) *http.Request {
+	r := httptest.NewRequest(method, "https://admin.example/api/v1/admin"+path, strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+token)
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	return r
+}
+
+func TestDashboardManagementAndXSS(t *testing.T) {
+	s, now := fixture(t)
+	a := adminFixture(t, s)
+	status(t, a, httptest.NewRequest("GET", testOrigin+"/", nil), 401, "Unauthorized")
+	bad := uiRequest("GET", "/", nil)
+	bad.SetBasicAuth(testUser, "wrong")
+	status(t, a, bad, 401, "Unauthorized")
+	page := call(a, uiRequest("GET", "/", nil))
+	if page.Code != 200 || !strings.Contains(page.Body.String(), "Create product") || page.Header().Get("Cache-Control") != "no-store" ||
+		!strings.Contains(page.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Fatalf("home: %d %s", page.Code, page.Body)
+	}
+	csrf := regexp.MustCompile(`name="_csrf" value="([a-f0-9]{32})"`).FindStringSubmatch(page.Body.String())
+	if len(csrf) != 2 {
+		t.Fatal("missing CSRF token")
+	}
+	form := url.Values{"name": {"Actual UI product"}, "slug": {"actual-ui"}}
+	status(t, a, uiRequest("POST", "/products", form), 403, "invalid csrf")
+	form.Set("_csrf", csrf[1])
+	cross := uiRequest("POST", "/products", form)
+	cross.Header.Set("Origin", "https://cross-origin.example")
+	status(t, a, cross, 403, "invalid origin")
+	res := call(a, uiRequest("POST", "/products", form))
+	if res.Code != 303 || res.Header().Get("Location") != "/products/actual-ui/settings" {
+		t.Fatalf("create product: %d %s", res.Code, res.Body)
+	}
+	form = url.Values{"_csrf": {csrf[1]}, "proof": {"0"}, "name": {"Actual UI product"}, "telemetry": {"true"}}
+	status(t, a, uiRequest("POST", "/products/actual-ui/settings", form), 303, "")
+
+	h, _ := NewIngest(s, "")
+	key := newKey(t)
+	e := envelope(t, key, "actual-ui", now, telemetryData)
+	status(t, h, signed(t, protocol.TelemetryPath, e, key), 201, "accepted")
+	f := envelope(t, key, "actual-ui", now, `{"type":"bug","subject":"=2+2","message":"<script>alert(1)</script>","reply_email":"ops@example.test"}`)
+	status(t, h, signed(t, protocol.FeedbackPath, f, key), 201, "accepted")
+	dist := url.Values{"_csrf": {csrf[1]}, "kind": {"number"}, "format": {"number"}, "chart": {"line"}, "aggregation": {"latest"}, "enabled": {"1"}, "headline": {"1"}}
+	status(t, a, uiRequest("POST", "/products/actual-ui/metrics/requests", dist), 303, "")
+	fp := eFingerprint(t, key)
+	for path, content := range map[string]string{
+		"": "Headline metrics", "/installations": shorten(fp), "/installations/" + fp: "Telemetry snapshots",
+		"/metrics": "requests", "/metrics/requests": "Metric observations", "/errors": "timeouts",
+		"/feedback": "=2&#43;2", "/feedback/1": "&lt;script&gt;alert(1)&lt;/script&gt;",
+	} {
+		w := call(a, uiRequest("GET", "/products/actual-ui"+path, nil))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), content) || strings.Contains(w.Body.String(), "<script>") || strings.Contains(w.Body.String(), "ZgotmplZ") {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	triage := url.Values{"_csrf": {csrf[1]}, "op": {"save"}, "status": {"read"}, "priority": {"high"}, "tags": {"reviewed"}, "notes": {"operator note"}}
+	status(t, a, uiRequest("POST", "/products/actual-ui/feedback/1", triage), 303, "")
+	status(t, a, uiRequest("GET", "/products/actual-ui/feedback/1", nil), 200, "operator note")
+	csv := call(a, uiRequest("GET", "/products/actual-ui/export/feedback", nil))
+	if csv.Code != 200 || !strings.Contains(csv.Body.String(), "'=2+2") || !strings.Contains(csv.Header().Get("Content-Type"), "text/csv") {
+		t.Fatalf("CSV formula not escaped: %d %s", csv.Code, csv.Body)
+	}
+}
+
+func shorten(fp string) string { return fp[:12] }
+
+func TestAdminTokensAndScopes(t *testing.T) {
+	s, now := fixture(t)
+	a := adminFixture(t, s)
+	secretPattern := regexp.MustCompile(`qc_[a-zA-Z0-9_-]{43}`)
+	create := func(name, write string) string {
+		res := call(a, uiRequest("POST", "/tokens", url.Values{"_csrf": {a.csrf}, "name": {name}, "write": {write}}))
+		secret := secretPattern.FindString(res.Body.String())
+		if res.Code != 200 || len(secret) != 46 {
+			t.Fatalf("token not issued: %d %s", res.Code, res.Body)
+		}
+		return secret
+	}
+	reader := create("reader", "0")
+	writer := create("writer", "1")
+	ctx := context.Background()
+	tokens, err := s.tokens(ctx)
+	if err != nil || len(tokens) != 2 {
+		t.Fatalf("tokens: %+v %v", tokens, err)
+	}
+	var writerID string
+	for _, token := range tokens {
+		if token.Write {
+			writerID = token.ID
+		}
+	}
+	status(t, a, bearerRequest("GET", "/products", reader, ""), 200, "demo")
+	status(t, a, bearerRequest("POST", "/products", reader, `{"slug":"api","name":"API"}`), 403, "read_only_token")
+	status(t, a, bearerRequest("POST", "/products", writer, `{"slug":"api","name":"API","settings":{"proof":0}}`), 201, "api")
+	status(t, a, bearerRequest("PUT", "/products/api", writer, `{"name":"Updated","settings":{"telemetry":false}}`), 204, "")
+	status(t, a, bearerRequest("GET", "/products/api", reader, ""), 200, "Updated")
+	status(t, a, bearerRequest("GET", "/products/api/overview", reader, ""), 200, "reporting_7d")
+	status(t, a, bearerRequest("POST", "/tokens", writer, `{"name":"forbidden"}`), 404, "")
+	status(t, a, uiRequest("GET", "/", nil), 200, "writer")
+	if secretPattern.MatchString(call(a, uiRequest("GET", "/", nil)).Body.String()) {
+		t.Fatal("dashboard exposed token again")
+	}
+	status(t, a, uiRequest("POST", "/tokens/"+writerID+"/revoke", url.Values{"_csrf": {a.csrf}}), 303, "")
+	status(t, a, bearerRequest("GET", "/products", writer, ""), 401, "invalid_token")
+	expires := now.Add(time.Hour).UnixMilli()
+	expiring, err := s.createToken(ctx, "expiring", false, &expires)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.now = func() time.Time { return now.Add(time.Hour) }
+	status(t, a, bearerRequest("GET", "/products", expiring, ""), 401, "invalid_token")
+}

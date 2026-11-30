@@ -3,9 +3,12 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -16,6 +19,7 @@ import (
 	"time"
 
 	"github.com/dellarb/quollcall/internal/server"
+	"golang.org/x/term"
 )
 
 func env(key, fallback string) string {
@@ -25,7 +29,41 @@ func env(key, fallback string) string {
 	return fallback
 }
 
+func passwordHash() error {
+	var password []byte
+	var err error
+	fd := int(os.Stdin.Fd())
+	if term.IsTerminal(fd) {
+		fmt.Fprint(os.Stderr, "Password: ")
+		password, err = term.ReadPassword(fd)
+		fmt.Fprintln(os.Stderr)
+	} else {
+		password, err = bufio.NewReader(io.LimitReader(os.Stdin, 1026)).ReadBytes('\n')
+		if errors.Is(err, io.EOF) {
+			err = nil
+		}
+		password = bytes.TrimSuffix(password, []byte("\n"))
+		password = bytes.TrimSuffix(password, []byte("\r"))
+	}
+	if err != nil {
+		return errors.New("unable to read password")
+	}
+	defer clear(password)
+	hash, err := server.HashPassword(password)
+	if err != nil {
+		return err
+	}
+	fmt.Println(hash)
+	return nil
+}
+
 func run() error {
+	if len(os.Args) > 1 {
+		if len(os.Args) == 2 && os.Args[1] == "hash-password" {
+			return passwordHash()
+		}
+		return errors.New("usage: quollcall [hash-password]")
+	}
 	if os.Getenv("QUOLLCALL_ADMIN_USER") == "" || os.Getenv("QUOLLCALL_ADMIN_HASH") == "" {
 		return errors.New("set QUOLLCALL_ADMIN_USER and QUOLLCALL_ADMIN_HASH")
 	}
@@ -43,7 +81,11 @@ func run() error {
 		return err
 	}
 	public := server.HTTP(env("QUOLLCALL_PUBLIC_ADDR", ":8080"), server.Public(ingest.ServeHTTP))
-	private := server.HTTP(env("QUOLLCALL_PRIVATE_ADDR", ":8081"), server.Private(http.NotFoundHandler()))
+	admin, err := server.NewAdmin(store, os.Getenv("QUOLLCALL_ADMIN_USER"), os.Getenv("QUOLLCALL_ADMIN_HASH"), os.Getenv("QUOLLCALL_ADMIN_ORIGIN"))
+	if err != nil {
+		return err
+	}
+	private := server.HTTP(env("QUOLLCALL_PRIVATE_ADDR", ":8081"), server.Private(admin))
 	return serve(public, private)
 }
 
