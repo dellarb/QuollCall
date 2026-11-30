@@ -45,20 +45,23 @@ func saveHeartbeat(ctx context.Context, tx *sql.Tx, s submission, received int64
 	if !reported {
 		events = append(events, event{Kind: "installation", Product: p, Fingerprint: fp})
 	}
-	result, err = tx.ExecContext(ctx, `INSERT INTO versions(product,version,last_seen)
-		SELECT ?,?,? WHERE (SELECT count(*) FROM versions WHERE product=?) < ?
-		ON CONFLICT(product,version) DO NOTHING`, p, s.envelope.Version, received, p, maxVersions)
+	// Versions are kept until the per-product cap needs room, so a returning
+	// version is not announced again just because it went unseen for a while.
+	result, err = tx.ExecContext(ctx, "UPDATE versions SET last_seen=max(last_seen,?) WHERE product=? AND version=?", received, p, s.envelope.Version)
 	if err != nil {
 		return nil, err
 	}
 	if n, err := result.RowsAffected(); err != nil {
 		return nil, err
-	} else if n > 0 {
-		events = append(events, event{Kind: "version", Product: p, Value: s.envelope.Version})
-	} else {
-		if _, err = tx.ExecContext(ctx, "UPDATE versions SET last_seen=max(last_seen,?) WHERE product=? AND version=?", received, p, s.envelope.Version); err != nil {
+	} else if n == 0 {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM versions WHERE rowid IN (SELECT rowid FROM versions WHERE product=?
+			ORDER BY last_seen,rowid LIMIT max(0,(SELECT count(*) FROM versions WHERE product=?)-?))`, p, p, maxVersions-1); err != nil {
 			return nil, err
 		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO versions(product,version,last_seen) VALUES(?,?,?)", p, s.envelope.Version, received); err != nil {
+			return nil, err
+		}
+		events = append(events, event{Kind: "version", Product: p, Value: s.envelope.Version})
 	}
 	for name, val := range t.Metrics {
 		newMetric, err := saveMetric(ctx, tx, p, name, val, id, received)

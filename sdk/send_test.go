@@ -5,12 +5,17 @@ package quollcall
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/dellarb/quollcall/protocol"
 )
 
 func TestRejectRedirectAndProofCeiling(t *testing.T) {
@@ -78,5 +83,47 @@ func TestRetryAfterDefersNextReport(t *testing.T) {
 	time.Sleep(1500 * time.Millisecond)
 	if n := calls.Load(); n != 1 {
 		t.Fatalf("client sent %d requests despite Retry-After", n)
+	}
+}
+
+// The largest payloads the protocol accepts must fit in a request body with
+// the longest product and version names, so size never fails after proof work.
+func TestLargestPayloadsFit(t *testing.T) {
+	begin(t)
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(201)
+		w.Write([]byte(`{"status":"accepted"}`))
+	}))
+	defer s.Close()
+	zero := 0
+	product, version := "p"+strings.Repeat("x", 46)+"p", "v"+strings.Repeat("1", 63)
+	c, err := New(Config{ServerURL: s.URL, AllowLocalHTTP: true, Product: product, Version: version, DataDir: t.TempDir(), Difficulty: &zero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Stop()
+	uptime := uint64(protocol.MaxCount)
+	telemetry := protocol.Telemetry{ConsentLevel: math.MaxInt32, ConsentVersion: math.MaxInt32, SessionID: strings.Repeat("f", 32),
+		Environment: strings.Repeat("e", 32), Platform: strings.Repeat("o", 15) + "/" + strings.Repeat("a", 15),
+		Deployment: strings.Repeat("d", 32), UptimeSeconds: &uptime, Metrics: map[string]any{}, Errors: map[string]uint64{}}
+	for i := range 50 {
+		name := fmt.Sprintf("m%063d", i)
+		telemetry.Metrics[name] = strings.Repeat("c", 32)
+		telemetry.Errors[name] = protocol.MaxCount
+	}
+	feedback := Feedback{Type: strings.Repeat("t", 32), Subject: strings.Repeat("😀", 200), Message: strings.Repeat("😀", 5000),
+		ReplyEmail: strings.Repeat("r", 64) + "@" + strings.Repeat("h", 63) + ".example",
+		Metadata:   map[string]string{"environment": strings.Repeat("e", 32), "deployment": strings.Repeat("d", 32), "platform": "linux/amd64"}}
+	ctx := context.Background()
+	if err := c.submit(ctx, protocol.TelemetryPath, telemetry, nil); err != nil {
+		t.Fatalf("largest telemetry rejected: %v", err)
+	}
+	if err := c.SendFeedback(ctx, feedback); err != nil {
+		t.Fatalf("largest feedback rejected: %v", err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("sent %d of 2 requests", calls.Load())
 	}
 }

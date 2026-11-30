@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dellarb/quollcall/internal/testsupport"
 	"github.com/dellarb/quollcall/protocol"
 )
 
@@ -250,4 +251,41 @@ func TestBackupWhileWriterIsOpen(t *testing.T) {
 	if scalar(t, restored, "SELECT count(*) FROM products") != 1 || scalar(t, s, "SELECT count(*) FROM products") != 2 {
 		t.Fatal("snapshot included an uncommitted transaction or blocked writer completion")
 	}
+}
+
+// A version is announced once, even after it goes unseen past retention.
+// At the cap, the least recently seen version makes room for a new one.
+func TestVersionAlertsSurviveRetention(t *testing.T) {
+	beginParallel(t)
+	s, now := fixture(t)
+	h, _ := NewIngest(s, "", testLimits)
+	var versions []string
+	h.notify = func(e event) {
+		if e.Kind == "version" {
+			versions = append(versions, e.Value)
+		}
+	}
+	key := newKey(t)
+	send := func(at time.Time, version string) {
+		t.Helper()
+		e := envelope(t, key, "demo", at, telemetryData)
+		e.Version = version
+		status(t, h, signed(t, protocol.TelemetryPath, e, key), 201, "accepted")
+	}
+	send(now, "1.0")
+	later := now.Add(400 * 24 * time.Hour)
+	s.now = func() time.Time { return later }
+	if err := s.retain(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	send(later, "1.0")
+	if _, err := s.db.Exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?)
+		INSERT INTO versions SELECT 'demo','old-'||x,0 FROM n`, maxVersions-1); err != nil {
+		t.Fatal(err)
+	}
+	later = later.Add(2 * time.Hour)
+	send(later, "2.0")
+	testsupport.Equal(t, versions, []string{"1.0", "2.0"}, "version alerts")
+	testsupport.Equal(t, scalar(t, s, "SELECT count(*) FROM versions WHERE product='demo'"), maxVersions, "version rows")
+	testsupport.Equal(t, scalar(t, s, "SELECT count(*) FROM versions WHERE version IN ('1.0','2.0')"), 2, "recent versions kept")
 }

@@ -47,7 +47,9 @@ func (c *Client) submit(ctx context.Context, path string, value any, before func
 		limit = protocol.FeedbackMax
 		_, err = protocol.ParseFeedback(data)
 	}
-	if err != nil || len(data) > limit-256 {
+	// Validated payloads stay well under the body limits (see
+	// TestLargestPayloadsFit); makeBody checks the exact size.
+	if err != nil {
 		return ErrPayload
 	}
 	difficulty := c.difficulty

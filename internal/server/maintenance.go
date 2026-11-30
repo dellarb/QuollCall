@@ -236,7 +236,6 @@ func (s *Store) retainProduct(ctx context.Context, p Product, now int64) error {
 	}{
 		{`DELETE FROM heartbeats WHERE id IN (SELECT id FROM heartbeats WHERE product=? AND received<=? ORDER BY received,id LIMIT 256)`, *settings.TelemetryDays},
 		{`DELETE FROM feedback WHERE id IN (SELECT id FROM feedback WHERE product=? AND received<=? ORDER BY received,id LIMIT 256)`, *settings.FeedbackDays},
-		{`DELETE FROM versions WHERE rowid IN (SELECT rowid FROM versions WHERE product=? AND last_seen<=? LIMIT 64)`, *settings.TelemetryDays},
 		{`DELETE FROM identities WHERE rowid IN (SELECT i.rowid FROM identities i
 			WHERE i.product=? AND i.last_contact<=? AND i.blocked=0 AND NOT EXISTS
 			(SELECT 1 FROM heartbeats h WHERE h.product=i.product AND h.fingerprint=i.fingerprint)
