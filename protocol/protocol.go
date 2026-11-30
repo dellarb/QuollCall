@@ -70,7 +70,7 @@ type Telemetry struct {
 }
 
 type Feedback struct {
-	Type       string            `json:"type"`
+	Type       string            `json:"type,omitempty"`
 	Subject    string            `json:"subject,omitempty"`
 	Message    string            `json:"message"`
 	ReplyEmail string            `json:"reply_email,omitempty"`
