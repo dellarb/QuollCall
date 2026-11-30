@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -28,9 +29,20 @@ func run() error {
 	if os.Getenv("QUOLLCALL_ADMIN_USER") == "" || os.Getenv("QUOLLCALL_ADMIN_HASH") == "" {
 		return errors.New("set QUOLLCALL_ADMIN_USER and QUOLLCALL_ADMIN_HASH")
 	}
-	public := server.HTTP(env("QUOLLCALL_PUBLIC_ADDR", ":8080"), server.Public(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
+	capacity, err := strconv.ParseInt(env("QUOLLCALL_CAPACITY_BYTES", "5000000000"), 10, 64)
+	if err != nil || capacity < 1048576 {
+		return errors.New("QUOLLCALL_CAPACITY_BYTES must be at least 1048576")
+	}
+	store, err := server.Open(env("QUOLLCALL_DB", "/data/telemetry.db"), capacity)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	ingest, err := server.NewIngest(store, os.Getenv("QUOLLCALL_TRUSTED_PROXIES"))
+	if err != nil {
+		return err
+	}
+	public := server.HTTP(env("QUOLLCALL_PUBLIC_ADDR", ":8080"), server.Public(ingest.ServeHTTP))
 	private := server.HTTP(env("QUOLLCALL_PRIVATE_ADDR", ":8081"), server.Private(http.NotFoundHandler()))
 	return serve(public, private)
 }
