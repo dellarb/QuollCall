@@ -57,12 +57,40 @@ func passwordHash() error {
 	return nil
 }
 
+func healthcheck() error {
+	host, port, err := net.SplitHostPort(env("QUOLLCALL_PUBLIC_ADDR", ":8080"))
+	if err != nil {
+		return errors.New("invalid public listen address")
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	client := http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Get("http://" + net.JoinHostPort(host, port) + "/healthz")
+	if err != nil {
+		return errors.New("public listener unavailable")
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return errors.New("public listener unhealthy")
+	}
+	return nil
+}
+
 func run() error {
 	if len(os.Args) > 1 {
-		if len(os.Args) == 2 && os.Args[1] == "hash-password" {
-			return passwordHash()
+		if len(os.Args) == 2 {
+			switch os.Args[1] {
+			case "hash-password":
+				return passwordHash()
+			case "healthcheck":
+				return healthcheck()
+			}
 		}
-		return errors.New("usage: quollcall [hash-password]")
+		return errors.New("usage: quollcall [hash-password|healthcheck]")
 	}
 	if os.Getenv("QUOLLCALL_ADMIN_USER") == "" || os.Getenv("QUOLLCALL_ADMIN_HASH") == "" {
 		return errors.New("set QUOLLCALL_ADMIN_USER and QUOLLCALL_ADMIN_HASH")
@@ -121,7 +149,9 @@ func run() error {
 		return err
 	}
 	defer maintenance.Close()
-	admin.UseOperations(maintenance, notifications)
+	if err := admin.UseOperations(maintenance, notifications, env("QUOLLCALL_PUBLIC_URL", "https://telemetry.hgolabs.com")); err != nil {
+		return err
+	}
 	private := server.HTTP(env("QUOLLCALL_PRIVATE_ADDR", ":8081"), server.Private(admin))
 	return serve(public, private)
 }

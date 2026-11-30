@@ -1,0 +1,17 @@
+services:
+  quollcall:
+    image: ghcr.io/dellarb/quollcall:1.0.0-rc.1
+    restart: unless-stopped
+    env_file: .env
+    user: "${QUOLLCALL_UID:-65532}:${QUOLLCALL_GID:-65532}"
+    ports:
+      - "127.0.0.1:${QUOLLCALL_PUBLIC_PORT:-8080}:8080"
+      - "127.0.0.1:${QUOLLCALL_PRIVATE_PORT:-8081}:8081"
+    volumes:
+      - ./data:/data
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 25s

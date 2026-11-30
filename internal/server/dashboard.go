@@ -35,32 +35,32 @@ var dashboard = template.Must(template.New("dashboard").Funcs(template.FuncMap{
 }).ParseFS(assets, "web/*.html"))
 
 type dashboardView struct {
-	Page, Title, CSRF, Base, Secret string
-	Product                         Product
-	Products                        []Product
-	Global                          Settings
-	Window                          Window
-	Query                           url.Values
-	Labels                          []string
-	Overview                        Overview
-	Metrics                         []Metric
-	Metric                          MetricReport
-	Headlines                       []MetricReport
-	Errors                          []ErrorSummary
-	Installations                   []Installation
-	Installation                    Installation
-	History                         []Snapshot
-	Feedback                        []FeedbackItem
-	Message                         FeedbackItem
-	Tokens                          []Token
-	Prev, Next                      string
-	Ops                             Operations
-	Destinations                    []Destination
-	Deliveries                      []Delivery
+	Page, Title, CSRF, Base, Secret, PublicURL string
+	Product                                    Product
+	Products                                   []Product
+	Global                                     Settings
+	Window                                     Window
+	Query                                      url.Values
+	Labels                                     []string
+	Overview                                   Overview
+	Metrics                                    []Metric
+	Metric                                     MetricReport
+	Headlines                                  []MetricReport
+	Errors                                     []ErrorSummary
+	Installations                              []Installation
+	Installation                               Installation
+	History                                    []Snapshot
+	Feedback                                   []FeedbackItem
+	Message                                    FeedbackItem
+	Tokens                                     []Token
+	Prev, Next                                 string
+	Ops                                        Operations
+	Destinations                               []Destination
+	Deliveries                                 []Delivery
 }
 
 func (a *Admin) html(w http.ResponseWriter, v dashboardView) error {
-	v.CSRF = a.csrf
+	v.CSRF, v.PublicURL = a.csrf, a.publicURL
 	if v.Product.Slug != "" {
 		v.Base = "/products/" + v.Product.Slug
 	}

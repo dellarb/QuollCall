@@ -20,6 +20,7 @@ type Admin struct {
 	store       *Store
 	basic       *basicAuth
 	origin      string
+	publicURL   string
 	csrf        string
 	apiMux      *http.ServeMux
 	uiMux       *http.ServeMux
@@ -32,13 +33,8 @@ func NewAdmin(store *Store, user, hash, origin string) (*Admin, error) {
 	if err != nil {
 		return nil, err
 	}
-	if origin != "" {
-		parsed, err := url.Parse(origin)
-		if err != nil || !in(parsed.Scheme, "https", "http") || parsed.Hostname() == "" || parsed.User != nil ||
-			parsed.Path != "" || parsed.ForceQuery || parsed.RawQuery != "" || parsed.Fragment != "" ||
-			origin != parsed.Scheme+"://"+parsed.Host {
-			return nil, errors.New("invalid QUOLLCALL_ADMIN_ORIGIN")
-		}
+	if origin != "" && !validOrigin(origin) {
+		return nil, errors.New("invalid QUOLLCALL_ADMIN_ORIGIN")
 	}
 	a := &Admin{store: store, basic: basic, origin: origin, csrf: protocol.RandomID(), apiMux: http.NewServeMux(), uiMux: http.NewServeMux()}
 	a.apiRoutes()
@@ -153,6 +149,17 @@ func parseID(s string) (int64, error) {
 	return id, nil
 }
 
-func (a *Admin) UseOperations(m *Maintenance, n *Notifier) {
-	a.maintenance, a.notifier = m, n
+func validOrigin(origin string) bool {
+	parsed, err := url.Parse(origin)
+	return err == nil && in(parsed.Scheme, "https", "http") && parsed.Hostname() != "" && parsed.User == nil &&
+		parsed.Path == "" && !parsed.ForceQuery && parsed.RawQuery == "" && parsed.Fragment == "" &&
+		origin == parsed.Scheme+"://"+parsed.Host
+}
+
+func (a *Admin) UseOperations(m *Maintenance, n *Notifier, publicURL string) error {
+	if !validOrigin(publicURL) {
+		return errors.New("invalid QUOLLCALL_PUBLIC_URL")
+	}
+	a.maintenance, a.notifier, a.publicURL = m, n, publicURL
+	return nil
 }

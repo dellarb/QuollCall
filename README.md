@@ -1,0 +1,70 @@
+# QuollCall
+
+QuollCall collects opt-in installation telemetry and explicitly submitted
+feedback for self-hosted software. It runs as one Go binary in one container
+with SQLite. Tiller Router and Mammoth Mail can integrate with the same public
+protocol used by any other product.
+
+The private dashboard shows reporting installations, version adoption,
+metric charts, observed error increments and a feedback inbox. Operators can
+create products, configure collection, triage feedback, manage API tokens and
+take consistent SQLite backups. Metrics and error codes are discovered from
+approved reports. Headline metrics are selected by the operator.
+
+## Local quick start
+
+From the source checkout, build the image and prepare its configuration.
+
+```sh
+docker build -t ghcr.io/dellarb/quollcall:1.0.0-rc.1 .
+install -m 600 deploy/.env.example deploy/.env
+sudo install -d -o 65532 -g 65532 -m 700 deploy/data
+docker run --rm -it ghcr.io/dellarb/quollcall:1.0.0-rc.1 hash-password
+```
+
+Paste the printed Argon2id hash between the single quotes in
+`deploy/.env` for `QUOLLCALL_ADMIN_HASH`. Then start the service.
+
+```sh
+docker compose -f deploy/docker-compose.yml up -d --pull never
+curl --fail http://127.0.0.1:8080/healthz
+```
+
+Open the private dashboard and create a product with slug `example`.
+[Open the loopback dashboard](http://127.0.0.1:8081/)
+
+Run the independent Go consumer with Go 1.26 or newer. It reports only when
+opted in and sends the sample feedback after turning reporting off.
+
+```sh
+cd examples/consumer
+go run . -server http://127.0.0.1:8080 -local-http -product example \
+  -opt-in -for 60s -feedback 'This feedback was submitted explicitly.'
+```
+
+See the [deployment guide](deploy/README.md) for release artifacts, private
+proxy setup, backup restore, and moving an installation.
+
+## Integration and data
+
+- Embed the headless Go SDK as `github.com/dellarb/quollcall/sdk`. The app
+  controls consent, callbacks and feedback preview. [SDK guide](docs/sdk.md)
+- Other clients can implement the Ed25519-signed v1 wire protocol.
+  [Protocol and test vectors](docs/protocol.md)
+- Read data or manage records through the private Bearer API.
+  [Administration API](docs/admin-api.md)
+- Interpret the dashboards as measurements of reporting installations.
+  Counter gaps and lost history cannot be reconstructed.
+  [Analytics definitions](docs/analytics.md)
+- Stable installation IDs are pseudonymous. No IPs, user agents or raw
+  telemetry request bodies are persisted. Explicit feedback may contain
+  personal information. [Privacy details](docs/privacy.md)
+
+QuollCall does not send its own telemetry. The SDK and protocol use the Go
+standard library. Those two directories carry MIT licenses. The collector
+and dashboard are licensed AGPL-3.0-only. See [LICENSE](LICENSE) and the per-package
+license files.
+
+The release candidate uses a provisional proof difficulty. See
+[measurements and Pi 4 procedure](docs/benchmark.md) and
+[implementation status](docs/implementation-status.md).

@@ -1,6 +1,7 @@
 {{/* SPDX-License-Identifier: AGPL-3.0-only */}}
 {{define "operations"}}
 <section id="operations"><h2>Storage and backups</h2>
+{{if .PublicURL}}<p>Public collection origin <code>{{.PublicURL}}</code></p>{{end}}
 <dl class="details">
 <div><dt>Used database pages</dt><dd>{{.Ops.DatabaseBytes}} bytes</dd></div>
 <div><dt>WAL size</dt><dd>{{.Ops.WALBytes}} bytes</dd></div>
