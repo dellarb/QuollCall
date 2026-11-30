@@ -30,8 +30,7 @@ func eventually(t *testing.T, ready func() bool) {
 }
 
 func TestSDKConsentAndRestart(t *testing.T) {
-	begin(t)
-	t.Setenv("DO_NOT_TRACK", "")
+	beginParallel(t)
 	s, _ := fixture(t)
 	s.now = time.Now
 	ingest, _ := NewIngest(s, "", IngestLimits{})
@@ -101,7 +100,7 @@ func TestSDKConsentAndRestart(t *testing.T) {
 }
 
 func TestSDKProofAndAmbiguousRetry(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	s, _ := fixture(t)
 	s.now = time.Now
 	if err := s.saveProduct(context.Background(), Product{Slug: "demo", Name: "Demo", Settings: Settings{Proof: ptr(12)}}, false); err != nil {

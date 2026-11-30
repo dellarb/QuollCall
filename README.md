@@ -62,6 +62,17 @@ Detail goes to `dist/test-runs/<run>/` (`latest` links the newest):
 Read those instead of re-running. The runner uses a local Go 1.26+ if present,
 otherwise the pinned `golang:1.26-bookworm` container with no network; set
 `QC_ENGINE=local|docker`, `QC_TIMEOUT` (seconds) or `QC_RACE=1` to override.
+Each package's test binary is built with `go test -c` (relinked only when
+sources change), vetted, and run in the same container, with the container's
+`/tmp` on tmpfs. Sizing comes from the machine and every value can be
+overridden: `QC_WORKERS` (default CPU count; test parallelism and CPU cap),
+`QC_MEM_MB` (default half of RAM), `QC_TMPFS_MB` (default min(1024, mem/8),
+`0` disables), `QC_CACHE` (module and build cache, default `../.build-cache`).
+The 20 `internal/server` tests call `t.Parallel()`; they use private
+`t.TempDir()` databases and `httptest` ports. Serial by design:
+`TestSDKCancelAndDNT` (`t.Setenv("DO_NOT_TRACK")` is process-wide) and the
+`protocol` and `sdk` tests (milliseconds; those packages run as their own
+processes alongside `internal/server`).
 `scripts/selftest` checks the runner itself offline. Load and calibration
 tests stay skipped unless `QUOLLCALL_LOAD=1` or `QUOLLCALL_CALIBRATE=1`.
 

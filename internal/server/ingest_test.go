@@ -100,7 +100,7 @@ func scalar(t testing.TB, s *Store, query string, args ...any) int {
 }
 
 func TestIngestionAndRestart(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	s, now := fixture(t)
 	h, _ := NewIngest(s, "", IngestLimits{})
 	key := newKey(t)
@@ -140,7 +140,7 @@ func TestIngestionAndRestart(t *testing.T) {
 }
 
 func TestIngestionRejectsWithoutRegistration(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	s, now := fixture(t)
 	addProduct(t, s, "proof", Settings{Proof: ptr(26)})
 	h, _ := NewIngest(s, "", IngestLimits{})
@@ -200,7 +200,7 @@ func TestIngestionRejectsWithoutRegistration(t *testing.T) {
 }
 
 func TestConcurrentRetriesPrivacyAndIP(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	s, now := fixture(t)
 	h, _ := NewIngest(s, "", IngestLimits{})
 	key := newKey(t)

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,9 +20,13 @@ const testUser = "operator"
 const testPassword = "a-test-password-for-fixtures"
 const testOrigin = "https://admin.example"
 
+// testHash is computed once per process: Argon2id at production cost is
+// real work, and the tests only need a valid stored hash of testPassword.
+var testHash = sync.OnceValues(func() (string, error) { return HashPassword([]byte(testPassword)) })
+
 func adminFixture(t testing.TB, s *Store) *Admin {
 	t.Helper()
-	hash, err := HashPassword([]byte(testPassword))
+	hash, err := testHash()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +57,7 @@ func bearerRequest(method, path, token, body string) *http.Request {
 }
 
 func TestDashboardManagementAndXSS(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	s, now := fixture(t)
 	a := adminFixture(t, s)
 	status(t, a, httptest.NewRequest("GET", testOrigin+"/", nil), 401, "Unauthorized")
@@ -112,7 +117,7 @@ func TestDashboardManagementAndXSS(t *testing.T) {
 func shorten(fp string) string { return fp[:12] }
 
 func TestAdminTokensAndScopes(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	s, now := fixture(t)
 	a := adminFixture(t, s)
 	secretPattern := regexp.MustCompile(`qc_[a-zA-Z0-9_-]{43}`)

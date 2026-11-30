@@ -67,35 +67,73 @@ RUN_RE=""
 [ -n "$FILTER" ] && RUN_RE=$FILTER
 [ -n "$EXACT" ] && RUN_RE="^${EXACT}\$"
 
+# Sizing (all overridable): workers from CPU count, memory ceiling a fraction of
+# RAM, RAM-backed scratch. Detection is cheap and falls back to safe defaults.
+cpus() { getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 2; }
+WORKERS=${QC_WORKERS:-$(cpus)}
+case $WORKERS in ''|*[!0-9]*|0) WORKERS=2 ;; esac
+RAM_KB=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null); case $RAM_KB in ''|*[!0-9]*) RAM_KB=0 ;; esac
+if [ "$RAM_KB" -gt 0 ]; then MEM_MB=${QC_MEM_MB:-$((RAM_KB / 1024 / 2))}; else MEM_MB=${QC_MEM_MB:-2048}; fi
+TMPFS_MB=${QC_TMPFS_MB:-$(( MEM_MB / 8 > 1024 ? 1024 : MEM_MB / 8 ))}   # 0 disables RAM scratch
 # ---- ENGINE STEP BEGIN (the only part that executes tests) -------------------
 # Must leave: $RAW (complete unfiltered output), $PKGS (packages with tests),
 # and set ENGINE_RC (go test exit code, 124 on timeout).
 relpkg() { local m; m=$(awk '/^module /{print $2; exit}' "$ROOT/go.mod"); sed "s#^$m/##; s#^$m\$#.#"; }
+LIST_FMT='{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}} {{.Dir}}{{end}}'
+# Runs inside the engine (container or local). Test binaries are built with
+# `go test -c` (the link is skipped when sources are unchanged), vetted per
+# package in parallel with the build, then run concurrently; their output is
+# concatenated in package order. A package that fails to build or vet never
+# starts, so it has no PKG record and is reported as a TEST CRASH.
+INNER='
+OUT=$1; LIST_FMT=$2; shift 2
+BIN=$(go env GOCACHE)/qcbin; mkdir -p "$BIN"
+go list -f "$LIST_FMT" ./... 2>/dev/null | grep . >"$OUT/packages.full"
+i=0
+while read -r ip dir; do
+  i=$((i+1)); n=$(printf %03d $i)
+  ( bf="$BIN/$(echo "$ip" | tr "/." "__").test"
+    ( cd "$dir" && go test -c $QC_BUILD_FLAGS -o "$bf" . ) >"$OUT/p$n.build" 2>&1; b=$?
+    ( cd "$dir" && go vet . ) >"$OUT/p$n.vet" 2>&1; v=$?
+    if [ $b -ne 0 ] || [ $v -ne 0 ]; then
+      { echo "# $ip"; cat "$OUT/p$n.build" "$OUT/p$n.vet" | grep -v "^# "; echo "FAIL	$ip [build failed]"; } >"$OUT/p$n.out"; echo 1 >"$OUT/p$n.rc"
+    else
+      ( cd "$dir" && "$bf" -test.v=true -test.count=1 -test.parallel="$QC_WORKERS" -test.timeout="${QC_TIMEOUT}s" -test.paniconexit0 ${QC_RUN_RE:+-test.run="$QC_RUN_RE"} ) >"$OUT/p$n.out" 2>&1
+      echo $? >"$OUT/p$n.rc"
+    fi ) &
+done <"$OUT/packages.full"
+wait
+rc=0; for f in "$OUT"/p*.out; do cat "$f"; done
+for f in "$OUT"/p*.rc; do r=$(cat "$f"); [ "$r" -gt "$rc" ] && rc=$r; done
+rm -f "$OUT"/p*.out "$OUT"/p*.rc "$OUT"/p*.build "$OUT"/p*.vet
+exit $rc
+'
 engine() {
-  local args=(-count=1 -v)
-  [ -n "$RUN_RE" ] && args+=(-run "$RUN_RE")
-  [ "${QC_RACE:-0}" = 1 ] && args+=(-race)
   local mode=$ENGINE
   if [ "$mode" = auto ]; then
     if (cd "$ROOT" && GOTOOLCHAIN=local go list ./... >/dev/null 2>&1); then mode=local; else mode=docker; fi
   fi
+  local bflags=""; [ "${QC_RACE:-0}" = 1 ] && bflags="-race"
   if [ "$mode" = local ]; then
-    (cd "$ROOT" && GOTOOLCHAIN=local go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... 2>>"$RAW" | relpkg >"$PKGS")
-    (cd "$ROOT" && GOTOOLCHAIN=local timeout "$TIMEOUT" go test "${args[@]}" ./... >"$RAW" 2>&1)
+    (cd "$ROOT" && GOTOOLCHAIN=local QC_BUILD_FLAGS=$bflags QC_WORKERS=$WORKERS QC_TIMEOUT=$TIMEOUT QC_RUN_RE=$RUN_RE GOMAXPROCS=$WORKERS \
+      timeout "$TIMEOUT" sh -c "$INNER" sh "$RUN" "$LIST_FMT" >"$RAW" 2>&1)
     ENGINE_RC=$?
   else
     local cache=${QC_CACHE:-$ROOT/../.build-cache}
     [ -w "$cache" ] || cache=$LOGS/cache
     mkdir -p "$cache/gopath" "$cache/build"
-    local cn=qc-$RUNID
-    local common=(--rm --init --name "$cn" --network none -u "$(id -u):$(id -g)" -e HOME=/tmp
-      -e GOPATH=/gp -e GOMODCACHE=/gp/pkg/mod -e GOCACHE=/gc -e GOPROXY=off -e GOFLAGS=-buildvcs=false
-      -v "$ROOT:/src" -w /src -v "$cache/gopath:/gp" -v "$cache/build:/gc")
-    docker run "${common[@]}" "$IMAGE" go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... 2>>"$RAW" | relpkg >"$PKGS"
-    timeout "$TIMEOUT" docker run "${common[@]}" "$IMAGE" go test "${args[@]}" ./... >"$RAW" 2>&1
+    local cn=qc-$RUNID tmp=()
+    [ "$TMPFS_MB" -gt 0 ] && tmp=(--tmpfs "/tmp:rw,exec,nosuid,size=${TMPFS_MB}m,uid=$(id -u),gid=$(id -g),mode=1777")
+    timeout "$TIMEOUT" docker run --rm --name "$cn" --network none -u "$(id -u):$(id -g)" -e HOME=/tmp \
+      -e GOPATH=/gp -e GOMODCACHE=/gp/pkg/mod -e GOCACHE=/gc -e GOPROXY=off -e GOFLAGS=-buildvcs=false \
+      -e QC_BUILD_FLAGS="$bflags" -e QC_WORKERS="$WORKERS" -e QC_TIMEOUT="$TIMEOUT" -e QC_RUN_RE="$RUN_RE" \
+      --memory "${MEM_MB}m" --cpus "$WORKERS" -e GOMAXPROCS="$WORKERS" -v "$ROOT:/src" -w /src \
+      -v "$cache/gopath:/gp" -v "$cache/build:/gc" "${tmp[@]}" -v "$RUN:/out" "$IMAGE" \
+      sh -c "$INNER" sh /out "$LIST_FMT" >"$RAW" 2>&1
     ENGINE_RC=$?
     docker rm -f "$cn" >/dev/null 2>&1
   fi
+  awk '{print $1}' "$RUN/packages.full" 2>/dev/null | relpkg >"$PKGS"; rm -f "$RUN/packages.full"
 }
 # ---- ENGINE STEP END ---------------------------------------------------------
 
@@ -118,12 +156,16 @@ function emit_line(s) {
 }
 function ensure(id,   d) { d=run "/detail/" dname(id); system("mkdir -p \"" d "\"") }
 function record(st, id, ms, src) { printf "%s\t%s\t%s\t%s\n", st, id, ms, src >> (run "/tests.txt"); n[st]++; pn[curpkg]++ }
-function close_open(why) {
-  if (cur != "" && !done[cur]) {
-    src = (lastframe != "") ? lastframe : "-"
-    record("ERROR", cur, "-", src)
-    print "ERROR " cur " no TEST record after BEGIN; last engine frame: " (lastframe != "" ? lastframe : "(none)") >> (run "/failures.txt")
-    print "RECORD-END: process ended inside this test (" why ")" >> logf(cur)
+function close_open(why,   id, lf) {
+  # every bracket without a TEST record is an ERROR (parallel tests can overlap)
+  for (id in began) {
+    if (!done[id]) {
+      lf = lastframe[id]
+      record("ERROR", id, "-", (lf != "") ? lf : "-")
+      print "ERROR " id " no TEST record after BEGIN; last engine frame: " (lf != "" ? lf : "(none)") >> (run "/failures.txt")
+      print "RECORD-END: process ended inside this test (" why ")" >> logf(id)
+    }
+    delete began[id]
   }
   cur=""
 }
@@ -132,7 +174,7 @@ BEGIN { system("mkdir -p \"" run "/detail/_packages\"") }
   rec=substr($0,6); split(rec, f, " ")
   k=f[1]
   if (k=="PKG") { close_open("next package"); curpkg=f[2]; seen[curpkg]=1; next }
-  if (k=="BEGIN") { close_open("next BEGIN"); cur=f[2]; curfile=f[3]; ensure(cur); lastframe=""; nbeg++; print "BEGIN " cur > logf(cur); done[cur]=0; srcs[cur]=""; next }
+  if (k=="BEGIN") { cur=f[2]; curfile[cur]=f[3]; ensure(cur); began[cur]=1; print "BEGIN " cur > logf(cur); done[cur]=0; srcs[cur]=""; next }
   if (k=="TEST") {
     st=f[2]; id=f[3]; ms=f[4]; done[id]=1
     if (id!=cur) { ensure(id) }
@@ -154,7 +196,11 @@ BEGIN { system("mkdir -p \"" run "/detail/_packages\"") }
   }
   next
 }
-/^=== (RUN|PAUSE|CONT|NAME)[ \t]/ { next }
+/^=== (RUN|PAUSE|CONT|NAME)[ \t]/ {
+  # engine marker: used only to follow which test the next lines belong to
+  id=curpkg "/" $3; if (id in began) cur=id
+  next
+}
 {
   # intervening engine output: belongs to the open test, or to the last failed one
   line=$0
@@ -163,9 +209,9 @@ BEGIN { system("mkdir -p \"" run "/detail/_packages\"") }
     emit_line(line)
     if (match(line, /[A-Za-z0-9_.\/-]+\.go:[0-9]+/)) {
       fr=substr(line, RSTART, RLENGTH); base=fr; sub(/^.*\//,"",base)
-      lastframe=fr
+      lastframe[cur]=fr
       bf=base; sub(/:[0-9]+$/,"",bf)
-      if (bf==curfile && srcs[cur]=="" && line ~ /^[ \t]*[A-Za-z0-9_.\/-]+\.go:[0-9]+:/) { srcs[cur]=base; engsrc[cur]=line }
+      if (bf==curfile[cur] && srcs[cur]=="" && line ~ /^[ \t]*[A-Za-z0-9_.\/-]+\.go:[0-9]+:/) { srcs[cur]=base; engsrc[cur]=line }
     }
   } else if (curpkg != "") { emit_line(line) }
 }
@@ -210,7 +256,7 @@ DIRTY=$(git -C "$ROOT" status --porcelain 2>/dev/null | grep -vc '^$' || true)
 {
   echo "run_id=$RUNID"; echo "date=$(date -Is)"; echo "git_sha=$SHA"; echo "git_branch=$BR"; echo "git_dirty_files=$DIRTY"
   echo "filter=${RUN_RE:-<all>}"; echo "engine=$ENGINE"; echo "engine_exit=$ENGINE_RC"; echo "timeout_s=$TIMEOUT"
-  echo "timed_out=$TIMED_OUT"; echo "elapsed_s=$ELAPSED"; echo "cpus=$(nproc 2>/dev/null || echo ?)"
+  echo "timed_out=$TIMED_OUT"; echo "elapsed_s=$ELAPSED"; echo "cpus=$(cpus)"; echo "workers=$WORKERS"; echo "mem_mb=$MEM_MB"; echo "tmpfs_mb=$TMPFS_MB"
   echo "status=$STATUS"
 } >"$RUN/meta.txt"
 [ -s "$LOGS/history.tsv" ] || printf 'run_id\tgit_sha\tdirty\tstatus\tpass\tfail\terror\tskip\tcrash\telapsed_s\tfilter\n' >>"$LOGS/history.tsv"

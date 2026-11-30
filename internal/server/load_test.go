@@ -22,7 +22,7 @@ import (
 )
 
 func TestLocalLoad(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	if os.Getenv("QUOLLCALL_LOAD") != "1" {
 		t.Skip("set QUOLLCALL_LOAD=1 for the 1,000-installation exercise")
 	}

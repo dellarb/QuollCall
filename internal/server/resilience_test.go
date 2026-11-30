@@ -18,7 +18,7 @@ import (
 )
 
 func TestGlobalAndCardinalityLimits(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	s, now := fixture(t)
 	ctx := context.Background()
 	h, _ := NewIngest(s, "", IngestLimits{})
@@ -71,7 +71,7 @@ func TestGlobalAndCardinalityLimits(t *testing.T) {
 }
 
 func TestSQLiteFullRollsBack(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	s, now := fixture(t)
 	h, _ := NewIngest(s, "", IngestLimits{})
 	pages := scalar(t, s, "PRAGMA page_count")
@@ -101,7 +101,7 @@ func TestSQLiteFullRollsBack(t *testing.T) {
 }
 
 func TestMigrateExistingSchema(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	old, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -131,7 +131,7 @@ func TestMigrateExistingSchema(t *testing.T) {
 }
 
 func TestTrustedProxyBoundary(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	s, _ := fixture(t)
 	h, err := NewIngest(s, "10.1.0.0/16", IngestLimits{})
 	if err != nil {
@@ -150,7 +150,7 @@ func TestTrustedProxyBoundary(t *testing.T) {
 }
 
 func TestSafeAccessLogging(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	s, now := fixture(t)
 	h, _ := NewIngest(s, "", IngestLimits{})
 	var logs bytes.Buffer
