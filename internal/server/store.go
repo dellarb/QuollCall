@@ -59,6 +59,7 @@ type Product struct {
 type Store struct {
 	db       *sql.DB
 	path     string
+	dsn      string
 	now      func() time.Time
 	capacity int64
 }
@@ -94,7 +95,7 @@ func Open(path string, capacity int64) (*Store, error) {
 	if capacity == 0 {
 		capacity = defaultCapacity
 	}
-	s := &Store{db: db, path: path, now: time.Now, capacity: capacity}
+	s := &Store{db: db, path: path, dsn: dsn.String(), now: time.Now, capacity: capacity}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := s.migrate(ctx); err != nil {

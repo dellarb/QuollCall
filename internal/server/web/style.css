@@ -76,3 +76,8 @@ td code { font-size: .87rem; }
 .chart .line { fill: none; stroke: var(--accent); stroke-width: 2.25; }
 .chart .grid { stroke: var(--edge); }
 .chart text { fill: var(--muted); font-size: 10px; }
+details.panel { margin-block: .6rem; }
+summary { cursor: pointer; font-weight: bold; }
+details form { margin-top: .65rem; }
+fieldset { border: 1px solid var(--edge); margin: 0; padding: .5rem .8rem; }
+legend { padding-inline: .35rem; color: var(--muted); }

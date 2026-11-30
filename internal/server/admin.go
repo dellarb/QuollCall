@@ -17,12 +17,14 @@ import (
 )
 
 type Admin struct {
-	store  *Store
-	basic  *basicAuth
-	origin string
-	csrf   string
-	apiMux *http.ServeMux
-	uiMux  *http.ServeMux
+	store       *Store
+	basic       *basicAuth
+	origin      string
+	csrf        string
+	apiMux      *http.ServeMux
+	uiMux       *http.ServeMux
+	maintenance *Maintenance
+	notifier    *Notifier
 }
 
 func NewAdmin(store *Store, user, hash, origin string) (*Admin, error) {
@@ -149,4 +151,8 @@ func parseID(s string) (int64, error) {
 		return 0, errInvalid
 	}
 	return id, nil
+}
+
+func (a *Admin) UseOperations(m *Maintenance, n *Notifier) {
+	a.maintenance, a.notifier = m, n
 }

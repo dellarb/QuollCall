@@ -1,0 +1,74 @@
+{{/* SPDX-License-Identifier: AGPL-3.0-only */}}
+{{define "operations"}}
+<section id="operations"><h2>Storage and backups</h2>
+<dl class="details">
+<div><dt>Used database pages</dt><dd>{{.Ops.DatabaseBytes}} bytes</dd></div>
+<div><dt>Database target</dt><dd>{{.Ops.CapacityBytes}} bytes</dd></div>
+<div><dt>Last backup success</dt><dd>{{stamp .Ops.BackupSuccess}}</dd></div>
+<div><dt>Last backup failure</dt><dd>{{stamp .Ops.BackupFailure}}</dd></div>
+<div><dt>Last retention failure</dt><dd>{{stamp .Ops.MaintenanceFailure}}</dd></div>
+<div><dt>Dropped alerts this run</dt><dd>{{.Ops.DroppedAlerts}}</dd></div>
+</dl>
+<div class="panel fieldrow">
+<form method="post" action="/backups/settings" class="fieldrow">{{template "csrf" .}}
+<label>Backup interval (hours) <input type="number" name="interval" min="1" max="720" value="{{.Ops.Backup.IntervalHours}}" required></label>
+<label>Snapshots to retain <input type="number" name="keep" min="1" max="90" value="{{.Ops.Backup.Keep}}" required></label>
+<button>Save backup settings</button></form>
+<form method="post" action="/backups/run">{{template "csrf" .}}<button class="quiet">Back up now</button></form>
+</div></section>{{end}}
+
+{{define "notifications"}}
+<section id="notifications"><h2>Notification destinations</h2>
+{{range .Destinations}}
+<details class="panel">
+<summary>{{.Name}} · {{.Kind}}</summary>
+<form method="post" action="{{$.Base}}/destinations/{{.ID}}" class="fields">
+{{template "csrf" $}}{{template "destinationFields" .}}
+<div class="actions"><button name="op" value="save">Save destination</button><button class="danger" name="op" value="delete" formnovalidate>Delete destination</button></div>
+</form></details>{{end}}
+<details class="panel" {{if not .Destinations}}open{{end}}><summary>Add a destination</summary>
+<form method="post" action="{{.Base}}/destinations" class="fields">
+{{template "csrf" .}}{{template "newDestinationFields" .}}
+<button>Add destination</button>
+</form></details>
+<h3>Recent delivery attempts</h3>{{template "deliveries" .Deliveries}}
+</section>{{end}}
+
+{{define "newDestinationFields"}}
+{{/* The same controls are used for creation and editing. */}}
+{{template "destinationFields" (newDestination)}}
+{{end}}
+
+{{define "destinationFields"}}
+<div class="fieldgrid">
+<label>Name <input name="name" maxlength="100" value="{{.Name}}" required></label>
+<label>Adapter <select name="kind">
+<option value="webhook" {{if eq .Kind "webhook"}}selected{{end}}>Webhook</option>
+<option value="ntfy" {{if eq .Kind "ntfy"}}selected{{end}}>ntfy</option>
+<option value="mammoth" {{if eq .Kind "mammoth"}}selected{{end}}>Mammoth Mail</option>
+</select></label>
+<label>Destination URL <input type="url" name="url" maxlength="2048" {{if .ID}}placeholder="Blank keeps current URL"{{else}}required{{end}}></label>
+<label>Token or API key <input type="password" name="secret" maxlength="1024" autocomplete="new-password" {{if .Secret}}placeholder="Blank keeps current credential"{{end}}></label>
+<label>Custom webhook header <input name="header" maxlength="64" value="{{.Header}}" placeholder="Optional X- header"></label>
+<label>ntfy topic <input name="topic" maxlength="64" value="{{.Topic}}"></label>
+<label>Mammoth inbox ID <input name="inbox" maxlength="100" value="{{.InboxID}}"></label>
+<label>Mammoth recipient <input type="email" name="recipient" value="{{.Recipient}}"></label>
+<label>Mammoth sender <input type="email" name="sender" value="{{.Sender}}"></label>
+</div>
+{{if .Secret}}<label class="check"><input type="checkbox" name="clear_secret" value="1"> Remove stored credential</label>{{end}}
+<fieldset><legend>Send alerts for</legend>
+<label class="check"><input type="checkbox" name="event" value="feedback" {{if subscribed . "feedback"}}checked{{end}}> New feedback</label>
+<label class="check"><input type="checkbox" name="event" value="installation" {{if subscribed . "installation"}}checked{{end}}> Newly reporting installation</label>
+<label class="check"><input type="checkbox" name="event" value="version" {{if subscribed . "version"}}checked{{end}}> New version</label>
+<label class="check"><input type="checkbox" name="event" value="metric" {{if subscribed . "metric"}}checked{{end}}> New metric</label>
+</fieldset>
+<fieldset><legend>Optional feedback content sent to the destination</legend>
+<label class="check"><input type="checkbox" name="message" value="1" {{if .IncludeMessage}}checked{{end}}> Full message</label>
+<label class="check"><input type="checkbox" name="context" value="1" {{if .IncludeContext}}checked{{end}}> Approved metadata</label>
+<label class="check"><input type="checkbox" name="reply" value="1" {{if .IncludeReply}}checked{{end}}> Reply email</label>
+</fieldset>{{end}}
+
+{{define "deliveries"}}
+{{if .}}<div class="scroll"><table><thead><tr><th scope="col">Time</th><th scope="col">Destination</th><th scope="col">Event</th><th scope="col">State</th><th scope="col">Attempts</th><th scope="col">HTTP</th></tr></thead>
+<tbody>{{range .}}<tr><td>{{stamp .Created}}</td><td>{{.Destination}}</td><td>{{.Event}}</td><td>{{.State}}</td><td>{{.Attempts}}</td><td>{{if .HTTP}}{{.HTTP}}{{else}}—{{end}}</td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">No delivery recorded.</p>{{end}}{{end}}

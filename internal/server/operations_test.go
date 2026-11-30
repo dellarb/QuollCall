@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package server
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dellarb/quollcall/protocol"
+)
+
+func TestNotificationAdaptersAndDuplicate(t *testing.T) {
+	s, now := fixture(t)
+	ctx := context.Background()
+	var mu sync.Mutex
+	type request struct{ Path, Body, Auth, Key, Click, Custom string }
+	var received []request
+	var webhookCount int
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		received = append(received, request{r.URL.Path, string(raw), r.Header.Get("Authorization"), r.Header.Get("Idempotency-Key"), r.Header.Get("Click"), r.Header.Get("X-Notify")})
+		if r.URL.Path == "/hook" {
+			webhookCount++
+		}
+		hits := webhookCount
+		mu.Unlock()
+		if scalar(t, s, "SELECT count(*) FROM feedback") != 1 {
+			t.Error("notification started before feedback committed")
+		}
+		switch r.URL.Path {
+		case "/hook":
+			if hits == 1 {
+				w.WriteHeader(503)
+				return
+			}
+			w.WriteHeader(204)
+		case "/alerts":
+			w.WriteHeader(200)
+		case "/v1/send":
+			w.Write([]byte(`{"queued":true,"message":{"id":"msg_test","status":"pending"}}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer sink.Close()
+	cases := []Destination{
+		{Kind: "webhook", Name: "a", URL: sink.URL + "/hook", Header: "X-Notify", Secret: "custom-canary", Events: []string{"feedback"}},
+		{Kind: "ntfy", Name: "b", URL: sink.URL, Topic: "alerts", Secret: "ntfy-canary", Events: []string{"feedback"}},
+		{Kind: "mammoth", Name: "c", URL: sink.URL, InboxID: "in_fixture", Sender: "ops@example.test", Recipient: "review@example.test",
+			Secret: "mammoth-canary", Events: []string{"feedback"}, IncludeMessage: true},
+	}
+	for _, d := range cases {
+		d.Product = "demo"
+		if err := s.saveDestination(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := NewNotifier(s, testOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	h, _ := NewIngest(s, "")
+	h.UseNotifier(n)
+	key := newKey(t)
+	f := envelope(t, key, "demo", now, `{"type":"bug","subject":"Important issue","message":"message-canary","reply_email":"secret@example.test","metadata":{"environment":"private-canary"}}`)
+	status(t, h, signed(t, protocol.FeedbackPath, f, key), 201, "accepted")
+	status(t, h, signed(t, protocol.FeedbackPath, f, key), 201, "accepted")
+	eventually(t, func() bool {
+		return scalar(t, s, "SELECT count(*) FROM notification_deliveries WHERE state='accepted'") == 3
+	})
+	n.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) != 4 || received[0].Key != received[1].Key || received[0].Body != received[1].Body {
+		t.Fatalf("delivery counts or idempotency wrong: %+v", received)
+	}
+	if received[0].Custom != "custom-canary" || !strings.Contains(received[0].Body, `"dashboard_url":"https://admin.example/products/demo/feedback/1"`) {
+		t.Fatalf("webhook contract %+v", received[0])
+	}
+	if received[2].Path != "/alerts" || received[2].Auth != "Bearer ntfy-canary" || !strings.HasSuffix(received[2].Click, "/feedback/1") {
+		t.Fatalf("ntfy contract %+v", received[2])
+	}
+	if received[3].Path != "/v1/send" || received[3].Auth != "Bearer mammoth-canary" || !strings.Contains(received[3].Body, `"inbox_id":"in_fixture"`) ||
+		!strings.Contains(received[3].Body, `"to":["review@example.test"]`) || !strings.Contains(received[3].Body, "message-canary") {
+		t.Fatalf("Mammoth contract %+v", received[3])
+	}
+	for i, r := range received {
+		if (i < 3 && strings.Contains(r.Body, "message-canary")) || strings.Contains(r.Body, "secret@example.test") || strings.Contains(r.Body, "private-canary") {
+			t.Fatalf("unexpected feedback context at adapter %d", i)
+		}
+	}
+}
+
+func TestNotificationSettingsAndInterruption(t *testing.T) {
+	s, _ := fixture(t)
+	a := adminFixture(t, s)
+	cfg := url.Values{"_csrf": {a.csrf}, "name": {"Fixture"}, "kind": {"webhook"},
+		"url": {"https://notify.example/secret-suffix"}, "secret": {"secret-token"}, "event": {"feedback"}}
+	status(t, a, uiRequest("POST", "/products/demo/destinations", cfg), 303, "")
+	w := call(a, uiRequest("GET", "/products/demo/settings", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Fixture") ||
+		strings.Contains(w.Body.String(), "secret-token") || strings.Contains(w.Body.String(), "secret-suffix") {
+		t.Fatalf("notification dashboard leaked config or unavailable: %d", w.Code)
+	}
+	if _, err := s.db.Exec(`INSERT INTO notification_deliveries(id,product,destination_name,event,created,state)
+		VALUES('fixture','demo','Fixture','feedback',0,'sending')`); err != nil {
+		t.Fatal(err)
+	}
+	n, err := NewNotifier(s, testOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	if scalar(t, s, "SELECT count(*) FROM notification_deliveries WHERE state='interrupted'") != 1 {
+		t.Fatal("interrupted delivery reported incorrectly")
+	}
+}
+
+func TestRetentionBackupAndRestore(t *testing.T) {
+	s, now := fixture(t)
+	ctx := context.Background()
+	addProduct(t, s, "short", Settings{Proof: ptr(0), TelemetryDays: ptr(1), IdentityDays: ptr(2), FeedbackDays: ptr(30)})
+	h, _ := NewIngest(s, "")
+	key := newKey(t)
+	e := envelope(t, key, "short", now, strings.ReplaceAll(telemetryData, `"metrics":`, `"unknown":"backup-raw-canary","metrics":`))
+	r := signed(t, protocol.TelemetryPath, e, key)
+	r.Header.Set("User-Agent", "backup-agent-canary")
+	r.Header.Set("X-Forwarded-For", "203.0.113.99")
+	status(t, h, r, 201, "accepted")
+	f := envelope(t, key, "short", now, feedbackData)
+	status(t, h, signed(t, protocol.FeedbackPath, f, key), 201, "accepted")
+	blocked := newKey(t)
+	status(t, h, signed(t, protocol.FeedbackPath, envelope(t, blocked, "short", now, feedbackData), blocked), 201, "accepted")
+	if err := s.editInstallation(ctx, "short", eFingerprint(t, blocked), InstallationEdit{Blocked: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := &Maintenance{store: s, dir: dir}
+	path, err := m.snapshot(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check, err := os.Stat(path)
+	if err != nil || check.Mode().Perm() != 0600 {
+		t.Fatal("snapshot permissions")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, canary := range []string{"backup-raw-canary", "backup-agent-canary", "203.0.113.99"} {
+		if bytes.Contains(raw, []byte(canary)) {
+			t.Fatalf("unexpected transport content in backup: %s", canary)
+		}
+	}
+	restorePath := filepath.Join(t.TempDir(), "restored.db")
+	if err := os.WriteFile(restorePath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(restorePath, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	if scalar(t, restored, "SELECT count(*) FROM heartbeats") != 1 ||
+		scalar(t, restored, "SELECT count(*) FROM feedback") != 2 || scalar(t, restored, "SELECT count(*) FROM products") != 2 {
+		t.Fatal("snapshot lost state")
+	}
+
+	m.dir = path
+	if _, err := m.snapshot(ctx, 1); err == nil {
+		t.Fatal("backup unexpectedly succeeded with invalid path")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("failed backup did not preserve last good copy")
+	}
+	m.dir = dir
+	s.now = func() time.Time { return now.Add(5 * 24 * time.Hour) }
+	if err := s.retain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if scalar(t, s, "SELECT count(*) FROM heartbeats") != 0 || scalar(t, s, "SELECT count(*) FROM feedback") != 2 ||
+		scalar(t, s, "SELECT count(*) FROM identities WHERE blocked=1") != 1 || scalar(t, s, "SELECT count(*) FROM identities") != 1 ||
+		scalar(t, s, "SELECT count(*) FROM accepted") != 0 {
+		t.Fatal("retention did not respect independent histories")
+	}
+	path2, err := m.snapshot(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path == path2 {
+		t.Fatal("backup name reused")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("backup rotation did not expire prior file")
+	}
+	s.now = func() time.Time { return now.Add(31 * 24 * time.Hour) }
+	if err := s.retain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if scalar(t, s, "SELECT count(*) FROM feedback") != 0 || scalar(t, s, "SELECT count(*) FROM identities WHERE blocked=1") != 1 {
+		t.Fatal("feedback retention crossed block state")
+	}
+}

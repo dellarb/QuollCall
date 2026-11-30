@@ -25,7 +25,7 @@ var dashboard = template.Must(template.New("dashboard").Funcs(template.FuncMap{
 	"stamp": stamp, "short": func(s string) string { return s[:min(len(s), 12)] },
 	"json": jsonText, "join": strings.Join, "value": metricValue,
 	"options":  func(values ...string) []string { return values },
-	"settings": settingFields, "yesno": func(v *bool) string {
+	"settings": settingFields, "subscribed": subscribed, "newDestination": newDestination, "yesno": func(v *bool) string {
 		if v == nil {
 			return ""
 		}
@@ -54,6 +54,9 @@ type dashboardView struct {
 	Message                         FeedbackItem
 	Tokens                          []Token
 	Prev, Next                      string
+	Ops                             Operations
+	Destinations                    []Destination
+	Deliveries                      []Delivery
 }
 
 func (a *Admin) html(w http.ResponseWriter, v dashboardView) error {
@@ -103,7 +106,14 @@ func (a *Admin) uiRoutes() {
 		if err != nil {
 			return err
 		}
-		return a.html(w, dashboardView{Page: "home", Title: "Products", Products: products, Global: settings, Tokens: tokens})
+		ops, err := a.store.operations(r.Context())
+		if err != nil {
+			return err
+		}
+		if a.notifier != nil {
+			ops.DroppedAlerts = a.notifier.dropped.Load()
+		}
+		return a.html(w, dashboardView{Page: "home", Title: "Products", Products: products, Global: settings, Tokens: tokens, Ops: ops})
 	})
 	register("POST /products", func(w http.ResponseWriter, r *http.Request) error {
 		p := Product{Slug: strings.TrimSpace(r.PostForm.Get("slug")), Name: strings.TrimSpace(r.PostForm.Get("name"))}
@@ -122,6 +132,15 @@ func (a *Admin) uiRoutes() {
 			return err
 		}
 		http.Redirect(w, r, "/#defaults", 303)
+		return nil
+	})
+	register("POST /backups/settings", a.backupSettingsUpdate)
+	register("POST /backups/run", func(w http.ResponseWriter, r *http.Request) error {
+		if a.maintenance == nil {
+			return deny(503, "unavailable")
+		}
+		a.maintenance.requestBackup()
+		http.Redirect(w, r, "/#operations", 303)
 		return nil
 	})
 	register("POST /tokens", func(w http.ResponseWriter, r *http.Request) error {
@@ -180,6 +199,9 @@ func (a *Admin) uiRoutes() {
 	product("GET", "/feedback/{id}", a.feedbackPage)
 	product("POST", "/feedback/{id}", a.feedbackUpdate)
 	product("GET", "/export/{table}", a.export)
+	product("POST", "/destinations", a.destinationUpdate)
+	product("POST", "/destinations/{destination}", a.destinationUpdate)
+
 }
 
 func (a *Admin) productPage(w http.ResponseWriter, r *http.Request, p Product) error {
@@ -224,6 +246,11 @@ func (a *Admin) productPage(w http.ResponseWriter, r *http.Request, p Product) e
 			}
 		}
 	case "settings":
+		view.Destinations, err = a.store.destinations(ctx, p.Slug)
+		if err != nil {
+			return err
+		}
+		view.Deliveries, err = a.store.deliveries(ctx, p.Slug, 0)
 	case "installations":
 		env := query.Get("environment")
 		if env != "" && !protocol.Label.MatchString(env) {
@@ -321,7 +348,11 @@ func (a *Admin) feedbackPage(w http.ResponseWriter, r *http.Request, p Product) 
 	if err != nil {
 		return err
 	}
-	return a.html(w, dashboardView{Page: "message", Title: "Feedback", Product: p, Message: f})
+	deliveries, err := a.store.deliveries(r.Context(), p.Slug, id)
+	if err != nil {
+		return err
+	}
+	return a.html(w, dashboardView{Page: "message", Title: "Feedback", Product: p, Message: f, Deliveries: deliveries})
 }
 
 func (a *Admin) feedbackUpdate(w http.ResponseWriter, r *http.Request, p Product) error {

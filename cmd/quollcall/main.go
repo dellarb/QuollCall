@@ -85,6 +85,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	notifications, err := server.NewNotifier(store, os.Getenv("QUOLLCALL_ADMIN_ORIGIN"))
+	if err != nil {
+		return err
+	}
+	defer notifications.Close()
+	ingest.UseNotifier(notifications)
+	maintenance, err := server.NewMaintenance(store, env("QUOLLCALL_BACKUPS", "/data/backups"))
+	if err != nil {
+		return err
+	}
+	defer maintenance.Close()
+	admin.UseOperations(maintenance, notifications)
 	private := server.HTTP(env("QUOLLCALL_PRIVATE_ADDR", ":8081"), server.Private(admin))
 	return serve(public, private)
 }

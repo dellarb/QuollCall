@@ -58,6 +58,7 @@
 {{template "csrf" .}}{{template "settingFields" .Global}}
 <button>Save defaults</button>
 </form></section>
+{{template "operations" .}}
 <section id="tokens"><h2>API tokens</h2>
 <form method="post" action="/tokens" class="panel fieldrow">
 {{template "csrf" .}}<label>Name <input name="name" required maxlength="100"></label>
@@ -88,7 +89,7 @@
 {{template "csrf" .}}<label>Product name <input name="name" value="{{.Product.Name}}" required maxlength="100"></label>
 <p class="subtle">Blank fields inherit global defaults.</p>
 {{template "settingFields" .Product.Settings}}<button>Save product</button>
-</form>{{end}}
+</form>{{template "notifications" .}}{{end}}
 
 {{define "environment"}}<label>Environment <select name="environment"><option value="">All</option>
 {{range .Labels}}<option value="{{.}}" {{if eq . ($.Query.Get "environment")}}selected{{end}}>{{.}}</option>{{end}}
@@ -247,7 +248,8 @@
 <label>Tags <input name="tags" value="{{join .Tags ", "}}" placeholder="Comma-separated labels"></label>
 <label>Internal notes <textarea name="notes" maxlength="2000" rows="4">{{.Notes}}</textarea></label>
 <div class="actions"><button name="op" value="save">Save feedback</button><button class="danger" name="op" value="delete">Delete feedback</button></div>
-</form>{{end}}{{end}}
+</form>{{end}}
+<section><h2>Notification delivery</h2>{{template "deliveries" .Deliveries}}</section>{{end}}
 
 {{define "chart"}}{{if .Marks}}
 <figure class="chart">
