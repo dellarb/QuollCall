@@ -12,6 +12,7 @@ import (
 )
 
 func TestVectors(t *testing.T) {
+	begin(t)
 	seed := make([]byte, 32)
 	for i := range seed {
 		seed[i] = byte(i)
@@ -38,6 +39,7 @@ func TestVectors(t *testing.T) {
 }
 
 func TestJSON(t *testing.T) {
+	begin(t)
 	for _, raw := range []string{`{"x":1,"\u0078":2}`, `{"x":{"y":0,"y":1}}`, `{}{}`, `{"x":1e9999}`, `{"x":"\ud800"}`, `{"x":[[[[[[[[[0]]]]]]]]]}`, "null", "{\"x\":\"\xff\"}"} {
 		if _, err := Object([]byte(raw)); err == nil {
 			t.Fatalf("accepted %q", raw)

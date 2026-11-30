@@ -13,6 +13,7 @@ import (
 )
 
 func TestRejectRedirectAndProofCeiling(t *testing.T) {
+	begin(t)
 	zero := 0
 	var leaked atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { leaked.Add(1) }))

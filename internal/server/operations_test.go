@@ -20,6 +20,7 @@ import (
 )
 
 func TestNotificationAdaptersAndDuplicate(t *testing.T) {
+	begin(t)
 	s, now := fixture(t)
 	ctx := context.Background()
 	var mu sync.Mutex
@@ -104,6 +105,7 @@ func TestNotificationAdaptersAndDuplicate(t *testing.T) {
 }
 
 func TestNotificationSettingsAndInterruption(t *testing.T) {
+	begin(t)
 	s, _ := fixture(t)
 	a := adminFixture(t, s)
 	cfg := url.Values{"_csrf": {a.csrf}, "name": {"Fixture"}, "kind": {"webhook"},
@@ -129,6 +131,7 @@ func TestNotificationSettingsAndInterruption(t *testing.T) {
 }
 
 func TestRetentionBackupAndRestore(t *testing.T) {
+	begin(t)
 	s, now := fixture(t)
 	ctx := context.Background()
 	addProduct(t, s, "short", Settings{Proof: ptr(0), TelemetryDays: ptr(1), IdentityDays: ptr(2), FeedbackDays: ptr(30)})
@@ -219,6 +222,7 @@ func TestRetentionBackupAndRestore(t *testing.T) {
 }
 
 func TestBackupWhileWriterIsOpen(t *testing.T) {
+	begin(t)
 	s, _ := fixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

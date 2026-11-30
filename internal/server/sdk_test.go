@@ -30,6 +30,7 @@ func eventually(t *testing.T, ready func() bool) {
 }
 
 func TestSDKConsentAndRestart(t *testing.T) {
+	begin(t)
 	t.Setenv("DO_NOT_TRACK", "")
 	s, _ := fixture(t)
 	s.now = time.Now
@@ -100,6 +101,7 @@ func TestSDKConsentAndRestart(t *testing.T) {
 }
 
 func TestSDKProofAndAmbiguousRetry(t *testing.T) {
+	begin(t)
 	s, _ := fixture(t)
 	s.now = time.Now
 	if err := s.saveProduct(context.Background(), Product{Slug: "demo", Name: "Demo", Settings: Settings{Proof: ptr(12)}}, false); err != nil {
@@ -156,6 +158,7 @@ func TestSDKProofAndAmbiguousRetry(t *testing.T) {
 }
 
 func TestSDKCancelAndDNT(t *testing.T) {
+	begin(t)
 	t.Setenv("DO_NOT_TRACK", "true")
 	started, canceled := make(chan struct{}, 1), make(chan struct{}, 1)
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

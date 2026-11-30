@@ -1,0 +1,4 @@
+##QC PKG protocol
+##QC BEGIN protocol/TestOne a_test.go
+##QC TEST PASS protocol/TestOne 3
+##QC BEGIN protocol/TestTwo a_test.go

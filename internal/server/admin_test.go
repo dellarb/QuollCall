@@ -52,6 +52,7 @@ func bearerRequest(method, path, token, body string) *http.Request {
 }
 
 func TestDashboardManagementAndXSS(t *testing.T) {
+	begin(t)
 	s, now := fixture(t)
 	a := adminFixture(t, s)
 	status(t, a, httptest.NewRequest("GET", testOrigin+"/", nil), 401, "Unauthorized")
@@ -111,6 +112,7 @@ func TestDashboardManagementAndXSS(t *testing.T) {
 func shorten(fp string) string { return fp[:12] }
 
 func TestAdminTokensAndScopes(t *testing.T) {
+	begin(t)
 	s, now := fixture(t)
 	a := adminFixture(t, s)
 	secretPattern := regexp.MustCompile(`qc_[a-zA-Z0-9_-]{43}`)

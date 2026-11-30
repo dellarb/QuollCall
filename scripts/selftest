@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Offline check of scripts/test: runs a copy whose engine step only copies a
+# fixture from scripts/testdata to raw.log, then asserts the run folder.
+set -u
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/scripts"; cp "$HERE/../go.mod" "$W/"
+# Replace only the engine step.
+awk '/ENGINE STEP BEGIN/{print; print "engine() { cp \"$QC_FIXTURE.raw.log\" \"$RAW\"; cp \"$QC_FIXTURE.pkgs\" \"$PKGS\"; ENGINE_RC=${QC_FIXTURE_RC:-0}; }"; skip=1; next} /ENGINE STEP END/{skip=0} !skip' "$HERE/test" >"$W/scripts/test"
+chmod +x "$W/scripts/test"
+fails=0
+ok()  { :; }
+bad() { echo "FAIL: $*"; fails=$((fails+1)); }
+has() { grep -qF -- "$2" "$1" || bad "$1 lacks: $2"; }
+hasnt() { grep -qF -- "$2" "$1" && bad "$1 should not contain: $2"; return 0; }
+run() { # name fixture rc  -> sets D, RC
+  rm -rf "$W/logs"; QC_LOGS=$W/logs QC_FIXTURE=$HERE/testdata/$2 QC_FIXTURE_RC=${3:-0} "$W/scripts/test" >"$W/out.txt" 2>&1; RC=$?
+  D=$W/logs/latest
+  for f in summary.txt failures.txt meta.txt tests.txt raw.log; do [ -e "$D/$f" ] || bad "$1: missing $f"; done
+  [ -e "$W/logs/history.tsv" ] || bad "$1: missing history.tsv"
+  cmp -s "$D/summary.txt" "$W/out.txt" || bad "$1: stdout differs from summary.txt"
+  cmp -s "$D/raw.log" "$HERE/testdata/$2.raw.log" || bad "$1: raw.log not the engine output"
+  [ "$(wc -l <"$W/out.txt")" -le 12 ] || bad "$1: stdout longer than 12 lines"
+}
+
+run clean clean 0
+[ $RC = 0 ] || bad "clean: exit $RC"
+has "$D/summary.txt" "PASS  pass=23 fail=0 error=0 skip=2 crash=0"
+[ ! -s "$D/failures.txt" ] || bad "clean: failures.txt not empty"
+has "$D/tests.txt" "PASS	protocol/TestVectors	"
+has "$D/tests.txt" "SKIP	internal/server/TestLocalLoad	"
+[ -e "$D/detail/internal.server/TestLocalLoad.log" ] || bad "clean: no detail log"
+has "$W/logs/history.tsv" "PASS"
+has "$D/meta.txt" "status=PASS"
+
+run genuine genuine-failures 1
+[ $RC = 1 ] || bad "genuine: exit $RC"
+has "$D/summary.txt" "fail=2 error=1"
+has "$D/failures.txt" "FAIL protocol/TestProbeAssertFail  [zz_probe_test.go:15]"
+has "$D/failures.txt" "sum: expected 3, got 2"
+has "$D/failures.txt" "FAIL protocol/TestProbeRawFatal  [zz_probe_test.go:20]"
+has "$D/failures.txt" "ERROR protocol/TestProbeAbort no TEST record after BEGIN; last engine frame: zz_probe_test.go:99"
+has "$D/failures.txt" "TEST CRASH protocol"
+has "$D/detail/protocol/TestProbeAssertFail.log" "NOTE: about to fail with n=7"
+has "$D/detail/protocol/TestProbeRawFatal.log" "raw failure"
+hasnt "$D/detail/protocol/TestProbeRawFatal.log" "n=7"
+
+run crash crash 1
+[ $RC = 1 ] || bad "crash: exit $RC"
+has "$D/summary.txt" "error=1 skip=0 crash=2"
+# frame from another file must not be attributed; the matching file's frame is
+has "$D/failures.txt" "ERROR protocol/TestTwo no TEST record after BEGIN; last engine frame: a_test.go:42"
+has "$D/tests.txt" "PASS	protocol/TestOne	3"
+has "$D/tests.txt" "PASS	sdk/TestThree	1"
+has "$D/failures.txt" "TEST CRASH broken  (package never started"
+has "$D/failures.txt" "TEST CRASH protocol"
+hasnt "$D/failures.txt" "COUNT MISMATCH"
+has "$D/detail/protocol/TestTwo.log" "helper.go:9: unrelated frame"
+
+run death death 137
+[ $RC = 1 ] || bad "death: exit $RC"
+has "$D/summary.txt" "FAIL"
+has "$D/failures.txt" "ERROR protocol/TestTwo no TEST record after BEGIN"
+has "$D/failures.txt" "TEST CRASH sdk  (package never started"
+has "$D/meta.txt" "engine_exit=137"
+
+# COUNT MISMATCH: SUMMARY claims 3 but only 2 TEST records exist
+printf '##QC PKG sdk\n##QC BEGIN sdk/TestA b_test.go\n##QC TEST PASS sdk/TestA 1\n##QC BEGIN sdk/TestB b_test.go\n##QC TEST PASS sdk/TestB 1\n##QC SUMMARY sdk total=3 pass=3 fail=0 skip=0\n' >"$HERE/testdata/.mm.raw.log"
+printf 'sdk\n' >"$HERE/testdata/.mm.pkgs"
+run mismatch .mm 0
+rm -f "$HERE/testdata/.mm.raw.log" "$HERE/testdata/.mm.pkgs"
+[ $RC = 1 ] || bad "mismatch: exit $RC"
+has "$D/failures.txt" "COUNT MISMATCH sdk: SUMMARY says 3, shell counted 2"
+
+# flags on the last run
+QC_LOGS=$W/logs "$W/scripts/test" --last >"$W/last.txt" 2>&1; cmp -s "$W/last.txt" "$D/summary.txt" || bad "--last differs"
+QC_LOGS=$W/logs "$W/scripts/test" --full sdk/TestA 2>&1 | grep -q "BEGIN sdk/TestA" || bad "--full"
+for i in 1 2 3; do sleep 1; QC_LOGS=$W/logs QC_FIXTURE=$HERE/testdata/clean "$W/scripts/test" >/dev/null 2>&1; done
+QC_LOGS=$W/logs "$W/scripts/test" --prune --keep 2 >/dev/null
+[ "$(ls -d "$W"/logs/run-* | wc -l)" = 2 ] || bad "--prune --keep 2 left $(ls -d "$W"/logs/run-* | wc -l)"
+
+[ $fails = 0 ] && echo "selftest OK" || { echo "selftest: $fails failure(s)"; exit 1; }

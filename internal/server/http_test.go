@@ -9,6 +9,7 @@ import (
 )
 
 func TestSeparateListeners(t *testing.T) {
+	begin(t)
 	public := Public(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(201) })
 	private := Private(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
 	for _, path := range []string{"/", "/api/v1/admin/products", "/assets/style.css", "/%61pi/v1/admin/products", "//api/v1/admin/products"} {

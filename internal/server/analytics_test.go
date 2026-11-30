@@ -12,6 +12,7 @@ import (
 )
 
 func TestAnalyticsAndCatalogue(t *testing.T) {
+	begin(t)
 	s, now := fixture(t)
 	ctx := context.Background()
 	h, _ := NewIngest(s, "", IngestLimits{})
@@ -121,6 +122,7 @@ func eFingerprint(t *testing.T, key []byte) string {
 }
 
 func TestTriageAndCapacityPreserveFeedback(t *testing.T) {
+	begin(t)
 	s, now := fixture(t)
 	h, _ := NewIngest(s, "", IngestLimits{})
 	ctx := context.Background()

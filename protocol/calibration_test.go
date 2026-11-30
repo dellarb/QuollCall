@@ -30,6 +30,7 @@ func BenchmarkProof(b *testing.B) {
 }
 
 func TestProofCalibration(t *testing.T) {
+	begin(t)
 	if os.Getenv("QUOLLCALL_CALIBRATE") != "1" {
 		t.Skip("set QUOLLCALL_CALIBRATE=1 to time real solves")
 	}

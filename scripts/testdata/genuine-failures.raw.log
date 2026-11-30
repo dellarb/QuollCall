@@ -1,0 +1,31 @@
+?   	github.com/dellarb/quollcall/cmd/quollcall	[no test files]
+##QC PKG internal/server
+testing: warning: no tests to run
+PASS
+##QC SUMMARY internal/server total=0 pass=0 fail=0 skip=0
+ok  	github.com/dellarb/quollcall/internal/server	0.005s [no tests to run]
+?   	github.com/dellarb/quollcall/internal/testsupport	[no test files]
+##QC PKG protocol
+=== RUN   TestProbeAssertFail
+##QC BEGIN protocol/TestProbeAssertFail zz_probe_test.go
+##QC NOTE protocol/TestProbeAssertFail about to fail with n=7
+##QC ASSERT zz_probe_test.go:15: sum: expected 3, got 2
+    zz_probe_test.go:15: sum: expected 3, got 2
+##QC TEST FAIL protocol/TestProbeAssertFail 0
+--- FAIL: TestProbeAssertFail (0.00s)
+=== RUN   TestProbeRawFatal
+##QC BEGIN protocol/TestProbeRawFatal zz_probe_test.go
+    zz_probe_test.go:20: raw failure
+##QC TEST FAIL protocol/TestProbeRawFatal 0
+--- FAIL: TestProbeRawFatal (0.00s)
+=== RUN   TestProbeAbort
+##QC BEGIN protocol/TestProbeAbort zz_probe_test.go
+    zz_probe_test.go:25: partway
+zz_probe_test.go:99: fatal: simulated crash
+FAIL	github.com/dellarb/quollcall/protocol	0.005s
+##QC PKG sdk
+testing: warning: no tests to run
+PASS
+##QC SUMMARY sdk total=0 pass=0 fail=0 skip=0
+ok  	github.com/dellarb/quollcall/sdk	0.004s [no tests to run]
+FAIL

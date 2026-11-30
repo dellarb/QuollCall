@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# QuollCall test runner. Runs the Go suite, writes every detail to a per-run
+# folder and prints only a short summary. Never re-run to see more: read the
+# run folder (failures.txt first).
+#
+#   scripts/test [FILTER]        FILTER is passed verbatim to `go test -run`
+#   scripts/test --exact NAME    run exactly TestNAME (anchored ^NAME$)
+#   scripts/test --last          reprint the newest summary, run nothing
+#   scripts/test --full TEST     print one test's full log from the newest run
+#   scripts/test --prune --keep N  delete all but the newest N runs
+#
+# Env: QC_LOGS (run root, default dist/test-runs), QC_TIMEOUT (seconds, 600),
+# QC_ENGINE (auto|local|docker), QC_RACE=1, QC_RUN (run to read for --full).
+#
+# Protocol: the test binaries print "##QC ..." records (internal/testsupport).
+# This script only formats them; pass/fail comes from TEST records alone.
+set -u
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+LOGS=${QC_LOGS:-$ROOT/dist/test-runs}
+TIMEOUT=${QC_TIMEOUT:-600}
+ENGINE=${QC_ENGINE:-auto}
+IMAGE=${QC_IMAGE:-golang:1.26-bookworm}
+
+die() { echo "test: $*" >&2; exit 2; }
+
+# ---- flags -----------------------------------------------------------------
+FILTER="" ; EXACT="" ; MODE=run ; FULL="" ; KEEP=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --last) MODE=last ;;
+    --full) MODE=full; [ $# -ge 2 ] || die "--full needs a test"; FULL=$2; shift ;;
+    --exact) [ $# -ge 2 ] || die "--exact needs a name"; EXACT=$2; shift ;;
+    --prune) MODE=prune ;;
+    --keep) [ $# -ge 2 ] || die "--keep needs N"; KEEP=$2; shift ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -*) die "unknown flag $1" ;;
+    *) FILTER=$1 ;;
+  esac
+  shift
+done
+
+newest() { [ -e "$LOGS/latest" ] && cd "$LOGS/latest" 2>/dev/null && pwd -P; }
+
+case $MODE in
+  last) d=$(newest) || die "no runs in $LOGS"; cat "$d/summary.txt"; exit 0 ;;
+  full)
+    d=${QC_RUN:-$(newest)} || true; [ -n "$d" ] || die "no runs in $LOGS"
+    f=$(awk -F'\t' -v t="$FULL" '$2==t||$2 ~ ("/" t "$"){print $2; exit}' "$d/tests.txt")
+    [ -n "$f" ] || die "no test '$FULL' in $d/tests.txt"
+    pkg=${f%/*}; name=${f##*/}
+    cat "$d/detail/${pkg//\//.}/$name.log"; exit 0 ;;
+  prune)
+    [ -n "$KEEP" ] && [ "$KEEP" -ge 0 ] 2>/dev/null || die "--prune needs --keep N"
+    [ -d "$LOGS" ] || exit 0
+    ls -1d "$LOGS"/run-* 2>/dev/null | sort -r | tail -n +"$((KEEP+1))" | while read -r r; do rm -rf -- "$r"; done
+    echo "kept $(ls -1d "$LOGS"/run-* 2>/dev/null | wc -l) run(s) in $LOGS"; exit 0 ;;
+esac
+
+# ---- run folder --------------------------------------------------------------
+mkdir -p "$LOGS" || die "cannot create $LOGS"
+RUNID=run-$(date +%Y%m%d-%H%M%S)-$$
+RUN=$LOGS/$RUNID
+mkdir -p "$RUN/detail"
+RAW=$RUN/raw.log
+PKGS=$RUN/packages.txt
+RUN_RE=""
+[ -n "$FILTER" ] && RUN_RE=$FILTER
+[ -n "$EXACT" ] && RUN_RE="^${EXACT}\$"
+
+# ---- ENGINE STEP BEGIN (the only part that executes tests) -------------------
+# Must leave: $RAW (complete unfiltered output), $PKGS (packages with tests),
+# and set ENGINE_RC (go test exit code, 124 on timeout).
+relpkg() { local m; m=$(awk '/^module /{print $2; exit}' "$ROOT/go.mod"); sed "s#^$m/##; s#^$m\$#.#"; }
+engine() {
+  local args=(-count=1 -v)
+  [ -n "$RUN_RE" ] && args+=(-run "$RUN_RE")
+  [ "${QC_RACE:-0}" = 1 ] && args+=(-race)
+  local mode=$ENGINE
+  if [ "$mode" = auto ]; then
+    if (cd "$ROOT" && GOTOOLCHAIN=local go list ./... >/dev/null 2>&1); then mode=local; else mode=docker; fi
+  fi
+  if [ "$mode" = local ]; then
+    (cd "$ROOT" && GOTOOLCHAIN=local go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... 2>>"$RAW" | relpkg >"$PKGS")
+    (cd "$ROOT" && GOTOOLCHAIN=local timeout "$TIMEOUT" go test "${args[@]}" ./... >"$RAW" 2>&1)
+    ENGINE_RC=$?
+  else
+    local cache=${QC_CACHE:-$ROOT/../.build-cache}
+    [ -w "$cache" ] || cache=$LOGS/cache
+    mkdir -p "$cache/gopath" "$cache/build"
+    local cn=qc-$RUNID
+    local common=(--rm --init --name "$cn" --network none -u "$(id -u):$(id -g)" -e HOME=/tmp
+      -e GOPATH=/gp -e GOMODCACHE=/gp/pkg/mod -e GOCACHE=/gc -e GOPROXY=off -e GOFLAGS=-buildvcs=false
+      -v "$ROOT:/src" -w /src -v "$cache/gopath:/gp" -v "$cache/build:/gc")
+    docker run "${common[@]}" "$IMAGE" go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./... 2>>"$RAW" | relpkg >"$PKGS"
+    timeout "$TIMEOUT" docker run "${common[@]}" "$IMAGE" go test "${args[@]}" ./... >"$RAW" 2>&1
+    ENGINE_RC=$?
+    docker rm -f "$cn" >/dev/null 2>&1
+  fi
+}
+# ---- ENGINE STEP END ---------------------------------------------------------
+
+T0=$(date +%s.%N)
+ENGINE_RC=0
+engine
+T1=$(date +%s.%N)
+ELAPSED=$(awk -v a="$T0" -v b="$T1" 'BEGIN{printf "%.1f", b-a}')
+
+# ---- format: one pass over raw.log ----------------------------------------------
+# tests.txt columns: status<TAB>id<TAB>ms<TAB>source (source = file:line or -)
+awk -v run="$RUN" -v pkgs="$PKGS" '
+function dname(id,   p, n) { p=id; sub(/\/[^\/]*$/, "", p); gsub(/\//, ".", p); return p }
+function tname(id) { sub(/^.*\//, "", id); return id }
+function logf(id) { return run "/detail/" dname(id) "/" tname(id) ".log" }
+function pkglog(p) { gsub(/\//, ".", p); return run "/detail/_packages/" p ".log" }
+function emit_line(s) {
+  if (cur != "") { print s >> logf(cur) }
+  else if (curpkg != "") { print s >> pkglog(curpkg) }
+}
+function ensure(id,   d) { d=run "/detail/" dname(id); system("mkdir -p \"" d "\"") }
+function record(st, id, ms, src) { printf "%s\t%s\t%s\t%s\n", st, id, ms, src >> (run "/tests.txt"); n[st]++; pn[curpkg]++ }
+function close_open(why) {
+  if (cur != "" && !done[cur]) {
+    src = (lastframe != "") ? lastframe : "-"
+    record("ERROR", cur, "-", src)
+    print "ERROR " cur " no TEST record after BEGIN; last engine frame: " (lastframe != "" ? lastframe : "(none)") >> (run "/failures.txt")
+    print "RECORD-END: process ended inside this test (" why ")" >> logf(cur)
+  }
+  cur=""
+}
+BEGIN { system("mkdir -p \"" run "/detail/_packages\"") }
+/^##QC / {
+  rec=substr($0,6); split(rec, f, " ")
+  k=f[1]
+  if (k=="PKG") { close_open("next package"); curpkg=f[2]; seen[curpkg]=1; next }
+  if (k=="BEGIN") { close_open("next BEGIN"); cur=f[2]; curfile=f[3]; ensure(cur); lastframe=""; nbeg++; print "BEGIN " cur > logf(cur); done[cur]=0; srcs[cur]=""; next }
+  if (k=="TEST") {
+    st=f[2]; id=f[3]; ms=f[4]; done[id]=1
+    if (id!=cur) { ensure(id) }
+    record(st, id, ms, (srcs[id]!="" ? srcs[id] : "-"))
+    ntest++
+    if (st=="FAIL") { failed[id]=1; ord[++nf]=id }
+    next
+  }
+  if (k=="ASSERT") {
+    loc=f[2]; msg=rec; sub(/^ASSERT /, "", msg)
+    if (cur!="") { if (srcs[cur]=="") { x=loc; sub(/:$/,"",x); srcs[cur]=x } ; amsg[cur]=amsg[cur] msg "\n"; print "ASSERT " msg >> logf(cur) }
+    next
+  }
+  if (k=="NOTE") { m=rec; sub(/^NOTE [^ ]+ ?/, "", m); id=f[2]; ensure(id); print "NOTE: " m >> logf(id); next }
+  if (k=="SUMMARY") {
+    close_open("summary"); p=f[2]; sumpkg[p]=1
+    split(rec, g, " "); for (i=3;g[i]!="";i++) { split(g[i], kv, "="); claimed[p] += (kv[1]=="total") ? kv[2] : 0 }
+    claimed_has[p]=1; next
+  }
+  next
+}
+/^=== (RUN|PAUSE|CONT|NAME)[ \t]/ { next }
+{
+  # intervening engine output: belongs to the open test, or to the last failed one
+  line=$0
+  tgt = (cur != "") ? cur : last_closed
+  if (cur != "") {
+    emit_line(line)
+    if (match(line, /[A-Za-z0-9_.\/-]+\.go:[0-9]+/)) {
+      fr=substr(line, RSTART, RLENGTH); base=fr; sub(/^.*\//,"",base)
+      lastframe=fr
+      bf=base; sub(/:[0-9]+$/,"",bf)
+      if (bf==curfile && srcs[cur]=="" && line ~ /^[ \t]*[A-Za-z0-9_.\/-]+\.go:[0-9]+:/) { srcs[cur]=base; engsrc[cur]=line }
+    }
+  } else if (curpkg != "") { emit_line(line) }
+}
+END {
+  close_open("end of output")
+  for (p in seen) {
+    if (!(p in sumpkg)) { printf "CRASH\t%s\t-\t-\n", p >> (run "/tests.txt"); n["CRASH"]++; crashed[p]=1 }
+    else if (pn[p] != claimed[p]) { mismatch[p]=1 }
+  }
+  # failures.txt entries for FAIL tests
+  for (i=1;i<=nf;i++) {
+    id=ord[i]; where=(srcs[id]!="") ? srcs[id] : "no source line recorded"
+    print "FAIL " id "  [" where "]" >> (run "/failures.txt")
+    if (amsg[id]!="") { printf "%s", amsg[id] >> (run "/failures.txt") }
+    else if (engsrc[id]!="") { x=engsrc[id]; sub(/^[ \t]+/,"",x); print "  " x >> (run "/failures.txt") }
+    print "  log: detail/" dname(id) "/" tname(id) ".log" >> (run "/failures.txt")
+  }
+  for (p in crashed) { print "TEST CRASH " p "  (package started but produced no SUMMARY)" >> (run "/failures.txt"); print "  log: " substr(pkglog(p), length(run)+2) >> (run "/failures.txt") }
+  for (p in mismatch) print "COUNT MISMATCH " p ": SUMMARY says " claimed[p] ", shell counted " pn[p] >> (run "/failures.txt")
+  # packages expected but never started: load/build failure
+  while ((getline q < pkgs) > 0) { if (q!="" && !(q in seen)) { printf "CRASH\t%s\t-\t-\n", q >> (run "/tests.txt"); n["CRASH"]++; print "TEST CRASH " q "  (package never started: build or load failure)" >> (run "/failures.txt"); print "  log: raw.log" >> (run "/failures.txt") } }
+  printf "C_pass=%d\nC_fail=%d\nC_error=%d\nC_skip=%d\nC_crash=%d\n", n["PASS"], n["FAIL"], n["ERROR"], n["SKIP"], n["CRASH"] > (run "/counts.env")
+  for (p in mismatch) print "mismatch" > (run "/mismatch.flag")
+}
+' "$RAW" 2>"$RUN/format.err"
+: >>"$RUN/tests.txt"; : >>"$RUN/failures.txt"
+
+# counts
+# shellcheck disable=SC1091
+[ -s "$RUN/counts.env" ] && . "$RUN/counts.env"
+P=${C_pass:-0}; F=${C_fail:-0}; E=${C_error:-0}; S=${C_skip:-0}; C=${C_crash:-0}
+if [ -e "$RUN/mismatch.flag" ]; then echo "COUNT MISMATCH: SUMMARY record count differs from shell count (see failures.txt)" >>"$RUN/failures.txt"; fi
+TIMED_OUT=0; [ "$ENGINE_RC" = 124 ] && TIMED_OUT=1
+TOTAL=$((P+F+E+S+C))
+if [ $((F+E+C)) -eq 0 ] && [ ! -e "$RUN/mismatch.flag" ] && [ "$TIMED_OUT" = 0 ] && [ "$TOTAL" -gt 0 ] && [ "$ENGINE_RC" = 0 ]; then STATUS=PASS; else STATUS=FAIL; fi
+[ "$TOTAL" -eq 0 ] && : >"$RUN/.empty"
+
+# meta + ledger
+SHA=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo none)
+BR=$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo none)
+DIRTY=$(git -C "$ROOT" status --porcelain 2>/dev/null | grep -vc '^$' || true)
+{
+  echo "run_id=$RUNID"; echo "date=$(date -Is)"; echo "git_sha=$SHA"; echo "git_branch=$BR"; echo "git_dirty_files=$DIRTY"
+  echo "filter=${RUN_RE:-<all>}"; echo "engine=$ENGINE"; echo "engine_exit=$ENGINE_RC"; echo "timeout_s=$TIMEOUT"
+  echo "timed_out=$TIMED_OUT"; echo "elapsed_s=$ELAPSED"; echo "cpus=$(nproc 2>/dev/null || echo ?)"
+  echo "status=$STATUS"
+} >"$RUN/meta.txt"
+[ -s "$LOGS/history.tsv" ] || printf 'run_id\tgit_sha\tdirty\tstatus\tpass\tfail\terror\tskip\tcrash\telapsed_s\tfilter\n' >>"$LOGS/history.tsv"
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$RUNID" "$SHA" "$DIRTY" "$STATUS" "$P" "$F" "$E" "$S" "$C" "$ELAPSED" "${RUN_RE:-<all>}" >>"$LOGS/history.tsv"
+
+# L1 summary
+{
+  echo "$STATUS  pass=$P fail=$F error=$E skip=$S crash=$C  elapsed=${ELAPSED}s"
+  [ "$TIMED_OUT" = 1 ] && echo "TIMEOUT after ${TIMEOUT}s: engine was killed"
+  [ "$TOTAL" -eq 0 ] && echo "no test records were produced (engine exit $ENGINE_RC); see raw.log"
+  if [ -s "$RUN/failures.txt" ]; then
+    echo "first failures:"
+    grep -E '^(FAIL|ERROR|TEST CRASH|COUNT MISMATCH)' "$RUN/failures.txt" | head -5 | sed 's/^/  /'
+  fi
+  echo "run: $RUN"
+} >"$RUN/summary.txt"
+ln -sfn "$RUNID" "$LOGS/latest"
+cat "$RUN/summary.txt"
+[ "$STATUS" = PASS ]

@@ -1,0 +1,126 @@
+?   	github.com/dellarb/quollcall/cmd/quollcall	[no test files]
+##QC PKG internal/server
+=== RUN   TestDashboardManagementAndXSS
+##QC BEGIN internal/server/TestDashboardManagementAndXSS admin_test.go
+##QC TEST PASS internal/server/TestDashboardManagementAndXSS 500
+--- PASS: TestDashboardManagementAndXSS (0.50s)
+=== RUN   TestAdminTokensAndScopes
+##QC BEGIN internal/server/TestAdminTokensAndScopes admin_test.go
+##QC TEST PASS internal/server/TestAdminTokensAndScopes 255
+--- PASS: TestAdminTokensAndScopes (0.26s)
+=== RUN   TestAnalyticsAndCatalogue
+##QC BEGIN internal/server/TestAnalyticsAndCatalogue analytics_test.go
+##QC TEST PASS internal/server/TestAnalyticsAndCatalogue 111
+--- PASS: TestAnalyticsAndCatalogue (0.11s)
+=== RUN   TestTriageAndCapacityPreserveFeedback
+##QC BEGIN internal/server/TestTriageAndCapacityPreserveFeedback analytics_test.go
+##QC TEST PASS internal/server/TestTriageAndCapacityPreserveFeedback 83
+--- PASS: TestTriageAndCapacityPreserveFeedback (0.08s)
+=== RUN   TestSeparateListeners
+##QC BEGIN internal/server/TestSeparateListeners http_test.go
+##QC TEST PASS internal/server/TestSeparateListeners 0
+--- PASS: TestSeparateListeners (0.00s)
+=== RUN   TestIngestionAndRestart
+##QC BEGIN internal/server/TestIngestionAndRestart ingest_test.go
+##QC TEST PASS internal/server/TestIngestionAndRestart 76
+--- PASS: TestIngestionAndRestart (0.08s)
+=== RUN   TestIngestionRejectsWithoutRegistration
+##QC BEGIN internal/server/TestIngestionRejectsWithoutRegistration ingest_test.go
+=== RUN   TestIngestionRejectsWithoutRegistration/unknown_product
+=== RUN   TestIngestionRejectsWithoutRegistration/proof
+=== RUN   TestIngestionRejectsWithoutRegistration/future
+=== RUN   TestIngestionRejectsWithoutRegistration/consent_zero
+=== RUN   TestIngestionRejectsWithoutRegistration/attachment
+##QC TEST PASS internal/server/TestIngestionRejectsWithoutRegistration 81
+--- PASS: TestIngestionRejectsWithoutRegistration (0.08s)
+    --- PASS: TestIngestionRejectsWithoutRegistration/unknown_product (0.00s)
+    --- PASS: TestIngestionRejectsWithoutRegistration/proof (0.00s)
+    --- PASS: TestIngestionRejectsWithoutRegistration/future (0.00s)
+    --- PASS: TestIngestionRejectsWithoutRegistration/consent_zero (0.00s)
+    --- PASS: TestIngestionRejectsWithoutRegistration/attachment (0.00s)
+=== RUN   TestConcurrentRetriesPrivacyAndIP
+##QC BEGIN internal/server/TestConcurrentRetriesPrivacyAndIP ingest_test.go
+##QC TEST PASS internal/server/TestConcurrentRetriesPrivacyAndIP 74
+--- PASS: TestConcurrentRetriesPrivacyAndIP (0.07s)
+=== RUN   TestLocalLoad
+##QC BEGIN internal/server/TestLocalLoad load_test.go
+    load_test.go:27: set QUOLLCALL_LOAD=1 for the 1,000-installation exercise
+##QC TEST SKIP internal/server/TestLocalLoad 0
+--- SKIP: TestLocalLoad (0.00s)
+=== RUN   TestNotificationAdaptersAndDuplicate
+##QC BEGIN internal/server/TestNotificationAdaptersAndDuplicate operations_test.go
+##QC TEST PASS internal/server/TestNotificationAdaptersAndDuplicate 521
+--- PASS: TestNotificationAdaptersAndDuplicate (0.52s)
+=== RUN   TestNotificationSettingsAndInterruption
+##QC BEGIN internal/server/TestNotificationSettingsAndInterruption operations_test.go
+##QC TEST PASS internal/server/TestNotificationSettingsAndInterruption 229
+--- PASS: TestNotificationSettingsAndInterruption (0.23s)
+=== RUN   TestRetentionBackupAndRestore
+##QC BEGIN internal/server/TestRetentionBackupAndRestore operations_test.go
+##QC TEST PASS internal/server/TestRetentionBackupAndRestore 195
+--- PASS: TestRetentionBackupAndRestore (0.20s)
+=== RUN   TestBackupWhileWriterIsOpen
+##QC BEGIN internal/server/TestBackupWhileWriterIsOpen operations_test.go
+##QC TEST PASS internal/server/TestBackupWhileWriterIsOpen 88
+--- PASS: TestBackupWhileWriterIsOpen (0.09s)
+=== RUN   TestGlobalAndCardinalityLimits
+##QC BEGIN internal/server/TestGlobalAndCardinalityLimits resilience_test.go
+##QC TEST PASS internal/server/TestGlobalAndCardinalityLimits 133
+--- PASS: TestGlobalAndCardinalityLimits (0.13s)
+=== RUN   TestSQLiteFullRollsBack
+##QC BEGIN internal/server/TestSQLiteFullRollsBack resilience_test.go
+##QC TEST PASS internal/server/TestSQLiteFullRollsBack 44
+--- PASS: TestSQLiteFullRollsBack (0.04s)
+=== RUN   TestMigrateExistingSchema
+##QC BEGIN internal/server/TestMigrateExistingSchema resilience_test.go
+##QC TEST PASS internal/server/TestMigrateExistingSchema 393
+--- PASS: TestMigrateExistingSchema (0.39s)
+=== RUN   TestTrustedProxyBoundary
+##QC BEGIN internal/server/TestTrustedProxyBoundary resilience_test.go
+##QC TEST PASS internal/server/TestTrustedProxyBoundary 36
+--- PASS: TestTrustedProxyBoundary (0.04s)
+=== RUN   TestSafeAccessLogging
+##QC BEGIN internal/server/TestSafeAccessLogging resilience_test.go
+##QC TEST PASS internal/server/TestSafeAccessLogging 42
+--- PASS: TestSafeAccessLogging (0.04s)
+=== RUN   TestSDKConsentAndRestart
+##QC BEGIN internal/server/TestSDKConsentAndRestart sdk_test.go
+##QC TEST PASS internal/server/TestSDKConsentAndRestart 241
+--- PASS: TestSDKConsentAndRestart (0.24s)
+=== RUN   TestSDKProofAndAmbiguousRetry
+##QC BEGIN internal/server/TestSDKProofAndAmbiguousRetry sdk_test.go
+##QC TEST PASS internal/server/TestSDKProofAndAmbiguousRetry 697
+--- PASS: TestSDKProofAndAmbiguousRetry (0.70s)
+=== RUN   TestSDKCancelAndDNT
+##QC BEGIN internal/server/TestSDKCancelAndDNT sdk_test.go
+##QC TEST PASS internal/server/TestSDKCancelAndDNT 98
+--- PASS: TestSDKCancelAndDNT (0.10s)
+PASS
+##QC SUMMARY internal/server total=21 pass=20 fail=0 skip=1
+ok  	github.com/dellarb/quollcall/internal/server	3.923s
+?   	github.com/dellarb/quollcall/internal/testsupport	[no test files]
+##QC PKG protocol
+=== RUN   TestProofCalibration
+##QC BEGIN protocol/TestProofCalibration calibration_test.go
+    calibration_test.go:35: set QUOLLCALL_CALIBRATE=1 to time real solves
+##QC TEST SKIP protocol/TestProofCalibration 0
+--- SKIP: TestProofCalibration (0.00s)
+=== RUN   TestVectors
+##QC BEGIN protocol/TestVectors protocol_test.go
+##QC TEST PASS protocol/TestVectors 7
+--- PASS: TestVectors (0.01s)
+=== RUN   TestJSON
+##QC BEGIN protocol/TestJSON protocol_test.go
+##QC TEST PASS protocol/TestJSON 0
+--- PASS: TestJSON (0.00s)
+PASS
+##QC SUMMARY protocol total=3 pass=2 fail=0 skip=1
+ok  	github.com/dellarb/quollcall/protocol	0.011s
+##QC PKG sdk
+=== RUN   TestRejectRedirectAndProofCeiling
+##QC BEGIN sdk/TestRejectRedirectAndProofCeiling send_test.go
+##QC TEST PASS sdk/TestRejectRedirectAndProofCeiling 61
+--- PASS: TestRejectRedirectAndProofCeiling (0.06s)
+PASS
+##QC SUMMARY sdk total=1 pass=1 fail=0 skip=0
+ok  	github.com/dellarb/quollcall/sdk	0.065s

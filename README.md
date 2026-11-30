@@ -45,6 +45,26 @@ go run . -server http://127.0.0.1:8080 -local-http -product example \
 See the [deployment guide](deploy/README.md) for release artifacts, private
 proxy setup, backup restore, and moving an installation.
 
+## Testing
+
+```sh
+scripts/test                  # whole suite, short summary on stdout
+scripts/test TestSDK          # filter (passed verbatim to go test -run)
+scripts/test --exact TestVectors
+scripts/test --last           # reprint the newest summary
+scripts/test --full TestVectors
+scripts/test --prune --keep 20
+```
+
+Detail goes to `dist/test-runs/<run>/` (`latest` links the newest):
+`summary.txt`, `failures.txt` with source lines, `detail/<package>/<Test>.log`,
+`raw.log`, `meta.txt`, `tests.txt`, and a `history.tsv` ledger one level up.
+Read those instead of re-running. The runner uses a local Go 1.26+ if present,
+otherwise the pinned `golang:1.26-bookworm` container with no network; set
+`QC_ENGINE=local|docker`, `QC_TIMEOUT` (seconds) or `QC_RACE=1` to override.
+`scripts/selftest` checks the runner itself offline. Load and calibration
+tests stay skipped unless `QUOLLCALL_LOAD=1` or `QUOLLCALL_CALIBRATE=1`.
+
 ## Integration and data
 
 - Embed the headless Go SDK as `github.com/dellarb/quollcall/sdk`. The app
