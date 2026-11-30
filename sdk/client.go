@@ -273,6 +273,7 @@ func (c *Client) schedule(ctx context.Context, w *worker) {
 		next = now.Add(c.config.Interval + jitter(min(c.config.Interval/10, time.Hour)))
 		if retry := new(ResponseError); errors.As(result, &retry) && retry.RetryAfter > 0 {
 			state.NotBefore = time.Now().Add(retry.RetryAfter)
+			next = state.NotBefore
 			writeState(c.directory, "schedule.json", state)
 		}
 	}

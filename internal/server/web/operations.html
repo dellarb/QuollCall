@@ -3,12 +3,14 @@
 <section id="operations"><h2>Storage and backups</h2>
 <dl class="details">
 <div><dt>Used database pages</dt><dd>{{.Ops.DatabaseBytes}} bytes</dd></div>
+<div><dt>WAL size</dt><dd>{{.Ops.WALBytes}} bytes</dd></div>
 <div><dt>Database target</dt><dd>{{.Ops.CapacityBytes}} bytes</dd></div>
 <div><dt>Last backup success</dt><dd>{{stamp .Ops.BackupSuccess}}</dd></div>
 <div><dt>Last backup failure</dt><dd>{{stamp .Ops.BackupFailure}}</dd></div>
 <div><dt>Last retention failure</dt><dd>{{stamp .Ops.MaintenanceFailure}}</dd></div>
 <div><dt>Dropped alerts this run</dt><dd>{{.Ops.DroppedAlerts}}</dd></div>
 </dl>
+{{if .Ops.CapacityLimited}}<p class="empty">Ingestion is at its storage limit. Check storage and backup activity.</p>{{end}}
 <div class="panel fieldrow">
 <form method="post" action="/backups/settings" class="fieldrow">{{template "csrf" .}}
 <label>Backup interval (hours) <input type="number" name="interval" min="1" max="720" value="{{.Ops.Backup.IntervalHours}}" required></label>

@@ -66,8 +66,15 @@ type event struct {
 	Metadata    map[string]string
 }
 
+type IngestLimits struct {
+	Concurrent           int
+	RequestsPerSecond    int
+	RegistrationsPerHour int
+}
+
 type Ingest struct {
 	store   *Store
+	limits  IngestLimits
 	slots   chan struct{}
 	trusted []netip.Prefix
 	notify  func(event)
@@ -84,8 +91,21 @@ type peerHistory struct {
 	admissions, feedback []int64
 }
 
-func NewIngest(store *Store, proxies string) (*Ingest, error) {
-	h := &Ingest{store: store, slots: make(chan struct{}, 32), peers: make(map[netip.Addr]*peerHistory)}
+func NewIngest(store *Store, proxies string, limits IngestLimits) (*Ingest, error) {
+	for _, limit := range []struct {
+		field   *int
+		ceiling int
+	}{
+		{&limits.Concurrent, 32}, {&limits.RequestsPerSecond, maxRequestsPerSecond}, {&limits.RegistrationsPerHour, maxAdmissionsPerHour},
+	} {
+		if *limit.field == 0 {
+			*limit.field = limit.ceiling
+		}
+		if *limit.field < 1 || *limit.field > limit.ceiling {
+			return nil, errors.New("invalid ingestion resource limits")
+		}
+	}
+	h := &Ingest{store: store, limits: limits, slots: make(chan struct{}, limits.Concurrent), peers: make(map[netip.Addr]*peerHistory)}
 	if strings.TrimSpace(proxies) != "" {
 		for _, value := range strings.Split(proxies, ",") {
 			p, err := netip.ParsePrefix(strings.TrimSpace(value))
@@ -141,7 +161,7 @@ func (h *Ingest) allowAttempt(now time.Time) bool {
 		at++
 	}
 	h.requestTimes = slices.Delete(h.requestTimes, 0, at)
-	if len(h.requestTimes) >= maxRequestsPerSecond {
+	if len(h.requestTimes) >= h.limits.RequestsPerSecond {
 		return false
 	}
 	h.requestTimes = append(h.requestTimes, now)
@@ -355,7 +375,7 @@ func (h *Ingest) accept(ctx context.Context, s submission, ip netip.Addr, now ti
 	}
 	if isNew {
 		err = tx.QueryRowContext(ctx, `SELECT received FROM admissions WHERE received>? ORDER BY received DESC
-			LIMIT 1 OFFSET ?`, cutoff, maxAdmissionsPerHour-1).Scan(&earliest)
+			LIMIT 1 OFFSET ?`, cutoff, h.limits.RegistrationsPerHour-1).Scan(&earliest)
 		if err == nil {
 			return nil, retryAt(earliest, now)
 		}

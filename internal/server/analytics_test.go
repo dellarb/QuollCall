@@ -14,7 +14,7 @@ import (
 func TestAnalyticsAndCatalogue(t *testing.T) {
 	s, now := fixture(t)
 	ctx := context.Background()
-	h, _ := NewIngest(s, "")
+	h, _ := NewIngest(s, "", IngestLimits{})
 	hour := now
 	s.now = func() time.Time { return hour }
 	key := newKey(t)
@@ -122,7 +122,7 @@ func eFingerprint(t *testing.T, key []byte) string {
 
 func TestTriageAndCapacityPreserveFeedback(t *testing.T) {
 	s, now := fixture(t)
-	h, _ := NewIngest(s, "")
+	h, _ := NewIngest(s, "", IngestLimits{})
 	ctx := context.Background()
 	key := newKey(t)
 	status(t, h, signed(t, protocol.TelemetryPath, envelope(t, key, "demo", now, telemetryData), key), 201, "accepted")

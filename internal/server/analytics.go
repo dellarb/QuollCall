@@ -310,7 +310,7 @@ func (s *Store) metricReport(ctx context.Context, product string, w Window, envs
 			default:
 				label = fmt.Sprintf("%.4g", minimum)
 				if maximum > minimum {
-					width := (maximum - minimum) / 10
+					width := max((maximum-minimum)/10, math.SmallestNonzeroFloat64)
 					bucket := min(9, int((*o.Number-minimum)/width))
 					label = fmt.Sprintf("%.4g – %.4g", minimum+float64(bucket)*width, minimum+float64(bucket+1)*width)
 				}

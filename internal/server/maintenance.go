@@ -30,6 +30,8 @@ type Operations struct {
 	DatabaseBytes      int64
 	CapacityBytes      int64
 	DroppedAlerts      uint64
+	WALBytes           int64
+	CapacityLimited    bool
 }
 
 func (s *Store) backupSettings(ctx context.Context) (BackupSettings, error) {
@@ -69,10 +71,12 @@ func (s *Store) operations(ctx context.Context) (Operations, error) {
 	if err != nil {
 		return out, err
 	}
+	out.WALBytes = s.walSize()
 	out.DatabaseBytes, err = pageUsage(ctx, s.db)
 	if err != nil {
 		return out, err
 	}
+	out.CapacityLimited = out.DatabaseBytes > s.capacityTarget() || out.WALBytes > s.walLimit()
 	for _, x := range []struct {
 		key   string
 		value *int64
@@ -180,6 +184,11 @@ func (m *Maintenance) mark(key string) {
 }
 
 func (s *Store) retain(ctx context.Context) error {
+	if s.walSize() > s.walLimit() {
+		if _, err := s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+			return err
+		}
+	}
 	now := s.now().UnixMilli()
 	products, err := s.products(ctx)
 	if err != nil {

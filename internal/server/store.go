@@ -251,13 +251,31 @@ func pageUsage(ctx context.Context, q querier) (int64, error) {
 	return bytes, err
 }
 
+func (s *Store) walSize() int64 {
+	if info, err := os.Stat(s.path + "-wal"); err == nil {
+		return info.Size()
+	}
+	return 0
+}
+
+func (s *Store) walLimit() int64 {
+	return min(256<<20, max(16<<20, s.capacity/8))
+}
+
+func (s *Store) capacityTarget() int64 {
+	// Leave room for one maximum submission and its indexes.
+	return s.capacity - min(256<<10, s.capacity/8)
+}
+
 func (s *Store) ensureCapacity(ctx context.Context, tx *sql.Tx) (bool, error) {
+	if s.walSize() > s.walLimit() {
+		return false, nil
+	}
 	usage, err := pageUsage(ctx, tx)
 	if err != nil {
 		return false, err
 	}
-	// Leave room for one maximum submission and its indexes.
-	target := s.capacity - min(256<<10, s.capacity/8)
+	target := s.capacityTarget()
 	if usage <= target {
 		return true, nil
 	}

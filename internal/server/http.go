@@ -4,6 +4,7 @@ package server
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"time"
 
@@ -39,5 +40,34 @@ func HTTP(addr string, handler http.Handler) *http.Server {
 		Addr: addr, Handler: handler, ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: 16 << 10,
+	}
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// LogIngest records fixed endpoint names, numeric status and elapsed time.
+func LogIngest(handler http.HandlerFunc, logger *log.Logger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		ww := &statusWriter{ResponseWriter: w, status: 200}
+		handler(ww, r)
+		route := "unmatched"
+		switch r.URL.EscapedPath() {
+		case protocol.TelemetryPath:
+			route = "telemetry"
+		case protocol.FeedbackPath:
+			route = "feedback"
+		}
+		logger.Printf("ingest route=%s status=%d duration=%s", route, ww.status, time.Since(start).Round(time.Microsecond))
 	}
 }

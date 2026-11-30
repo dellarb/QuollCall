@@ -71,7 +71,7 @@ func TestNotificationAdaptersAndDuplicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer n.Close()
-	h, _ := NewIngest(s, "")
+	h, _ := NewIngest(s, "", IngestLimits{})
 	h.UseNotifier(n)
 	key := newKey(t)
 	f := envelope(t, key, "demo", now, `{"type":"bug","subject":"Important issue","message":"message-canary","reply_email":"secret@example.test","metadata":{"environment":"private-canary"}}`)
@@ -132,7 +132,7 @@ func TestRetentionBackupAndRestore(t *testing.T) {
 	s, now := fixture(t)
 	ctx := context.Background()
 	addProduct(t, s, "short", Settings{Proof: ptr(0), TelemetryDays: ptr(1), IdentityDays: ptr(2), FeedbackDays: ptr(30)})
-	h, _ := NewIngest(s, "")
+	h, _ := NewIngest(s, "", IngestLimits{})
 	key := newKey(t)
 	e := envelope(t, key, "short", now, strings.ReplaceAll(telemetryData, `"metrics":`, `"unknown":"backup-raw-canary","metrics":`))
 	r := signed(t, protocol.TelemetryPath, e, key)
@@ -215,5 +215,35 @@ func TestRetentionBackupAndRestore(t *testing.T) {
 	}
 	if scalar(t, s, "SELECT count(*) FROM feedback") != 0 || scalar(t, s, "SELECT count(*) FROM identities WHERE blocked=1") != 1 {
 		t.Fatal("feedback retention crossed block state")
+	}
+}
+
+func TestBackupWhileWriterIsOpen(t *testing.T) {
+	s, _ := fixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "INSERT INTO products VALUES('uncommitted','Pending','{}')"); err != nil {
+		t.Fatal(err)
+	}
+	m := &Maintenance{store: s, dir: t.TempDir()}
+	backup, err := m.snapshot(ctx, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(backup, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	if scalar(t, restored, "SELECT count(*) FROM products") != 1 || scalar(t, s, "SELECT count(*) FROM products") != 2 {
+		t.Fatal("snapshot included an uncommitted transaction or blocked writer completion")
 	}
 }

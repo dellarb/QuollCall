@@ -33,7 +33,7 @@ func TestSDKConsentAndRestart(t *testing.T) {
 	t.Setenv("DO_NOT_TRACK", "")
 	s, _ := fixture(t)
 	s.now = time.Now
-	ingest, _ := NewIngest(s, "")
+	ingest, _ := NewIngest(s, "", IngestLimits{})
 	var requests, providers atomic.Int32
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -105,7 +105,7 @@ func TestSDKProofAndAmbiguousRetry(t *testing.T) {
 	if err := s.saveProduct(context.Background(), Product{Slug: "demo", Name: "Demo", Settings: Settings{Proof: ptr(12)}}, false); err != nil {
 		t.Fatal(err)
 	}
-	ingest, _ := NewIngest(s, "")
+	ingest, _ := NewIngest(s, "", IngestLimits{})
 	var attempts atomic.Int32
 	seen := make(chan []byte, 3)
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

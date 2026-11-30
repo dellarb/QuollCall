@@ -76,11 +76,36 @@ func run() error {
 		return err
 	}
 	defer store.Close()
-	ingest, err := server.NewIngest(store, os.Getenv("QUOLLCALL_TRUSTED_PROXIES"))
+	var limits server.IngestLimits
+	for _, setting := range []struct {
+		name  string
+		value *int
+	}{
+		{"QUOLLCALL_MAX_CONCURRENT", &limits.Concurrent},
+		{"QUOLLCALL_MAX_REQUESTS_PER_SECOND", &limits.RequestsPerSecond},
+		{"QUOLLCALL_MAX_REGISTRATIONS_PER_HOUR", &limits.RegistrationsPerHour},
+	} {
+		if raw := os.Getenv(setting.name); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 {
+				return fmt.Errorf("%s must be a positive integer", setting.name)
+			}
+			*setting.value = n
+		}
+	}
+	ingest, err := server.NewIngest(store, os.Getenv("QUOLLCALL_TRUSTED_PROXIES"), limits)
 	if err != nil {
 		return err
 	}
-	public := server.HTTP(env("QUOLLCALL_PUBLIC_ADDR", ":8080"), server.Public(ingest.ServeHTTP))
+	publicHandler := ingest.ServeHTTP
+	switch env("QUOLLCALL_LOG_LEVEL", "off") {
+	case "off":
+	case "access":
+		publicHandler = server.LogIngest(publicHandler, log.Default())
+	default:
+		return errors.New("QUOLLCALL_LOG_LEVEL must be off or access")
+	}
+	public := server.HTTP(env("QUOLLCALL_PUBLIC_ADDR", ":8080"), server.Public(publicHandler))
 	admin, err := server.NewAdmin(store, os.Getenv("QUOLLCALL_ADMIN_USER"), os.Getenv("QUOLLCALL_ADMIN_HASH"), os.Getenv("QUOLLCALL_ADMIN_ORIGIN"))
 	if err != nil {
 		return err

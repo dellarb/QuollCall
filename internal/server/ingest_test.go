@@ -101,7 +101,7 @@ func scalar(t testing.TB, s *Store, query string, args ...any) int {
 
 func TestIngestionAndRestart(t *testing.T) {
 	s, now := fixture(t)
-	h, _ := NewIngest(s, "")
+	h, _ := NewIngest(s, "", IngestLimits{})
 	key := newKey(t)
 	f := envelope(t, key, "demo", now, feedbackData)
 	status(t, h, signed(t, protocol.FeedbackPath, f, key), 201, "accepted")
@@ -125,7 +125,7 @@ func TestIngestionAndRestart(t *testing.T) {
 	}
 	defer reopened.Close()
 	reopened.now = func() time.Time { return now.Add(20 * time.Minute) }
-	h, _ = NewIngest(reopened, "")
+	h, _ = NewIngest(reopened, "", IngestLimits{})
 	status(t, h, signed(t, protocol.TelemetryPath, report, key), 201, "accepted")
 	status(t, h, signed(t, protocol.TelemetryPath, changed, key), 400, "timestamp_out_of_range")
 	if _, err := reopened.db.Exec("UPDATE identities SET blocked=1"); err != nil {
@@ -141,7 +141,7 @@ func TestIngestionAndRestart(t *testing.T) {
 func TestIngestionRejectsWithoutRegistration(t *testing.T) {
 	s, now := fixture(t)
 	addProduct(t, s, "proof", Settings{Proof: ptr(26)})
-	h, _ := NewIngest(s, "")
+	h, _ := NewIngest(s, "", IngestLimits{})
 	key := newKey(t)
 	valid := envelope(t, key, "demo", now, telemetryData)
 
@@ -199,7 +199,7 @@ func TestIngestionRejectsWithoutRegistration(t *testing.T) {
 
 func TestConcurrentRetriesPrivacyAndIP(t *testing.T) {
 	s, now := fixture(t)
-	h, _ := NewIngest(s, "")
+	h, _ := NewIngest(s, "", IngestLimits{})
 	key := newKey(t)
 	e := envelope(t, key, "demo", now, strings.ReplaceAll(telemetryData, `"metrics":`, `"unknown":"canary-raw-123","metrics":`))
 	const forwarded = "192.0.2.240"
