@@ -58,6 +58,10 @@ func envelope(t testing.TB, key ed25519.PrivateKey, product string, ts time.Time
 		SubmissionID: protocol.RandomID(), Data: json.RawMessage(data)}
 }
 
+// testLimits lifts the per-client request limit for tests that send many
+// requests from one address at a fixed clock.
+var testLimits = IngestLimits{RequestsPerMinute: maxRequestsPerMinute}
+
 const telemetryData = `{"session_id":"00000000000000000000000000000001","consent_level":1,"consent_version":1,"metrics":{"requests":10,"enabled":true},"errors":{"timeouts":1}}`
 const feedbackData = `{"type":"bug","message":"An explicit feedback message"}`
 
@@ -102,7 +106,7 @@ func scalar(t testing.TB, s *Store, query string, args ...any) int {
 func TestIngestionAndRestart(t *testing.T) {
 	beginParallel(t)
 	s, now := fixture(t)
-	h, _ := NewIngest(s, "", IngestLimits{})
+	h, _ := NewIngest(s, "", testLimits)
 	key := newKey(t)
 	f := envelope(t, key, "demo", now, feedbackData)
 	status(t, h, signed(t, protocol.FeedbackPath, f, key), 201, "accepted")
@@ -126,7 +130,7 @@ func TestIngestionAndRestart(t *testing.T) {
 	}
 	defer reopened.Close()
 	reopened.now = func() time.Time { return now.Add(20 * time.Minute) }
-	h, _ = NewIngest(reopened, "", IngestLimits{})
+	h, _ = NewIngest(reopened, "", testLimits)
 	status(t, h, signed(t, protocol.TelemetryPath, report, key), 201, "accepted")
 	status(t, h, signed(t, protocol.TelemetryPath, changed, key), 400, "timestamp_out_of_range")
 	if _, err := reopened.db.Exec("UPDATE identities SET blocked=1"); err != nil {
@@ -143,7 +147,7 @@ func TestIngestionRejectsWithoutRegistration(t *testing.T) {
 	beginParallel(t)
 	s, now := fixture(t)
 	addProduct(t, s, "proof", Settings{Proof: ptr(26)})
-	h, _ := NewIngest(s, "", IngestLimits{})
+	h, _ := NewIngest(s, "", testLimits)
 	key := newKey(t)
 	valid := envelope(t, key, "demo", now, telemetryData)
 
@@ -202,7 +206,7 @@ func TestIngestionRejectsWithoutRegistration(t *testing.T) {
 func TestConcurrentRetriesPrivacyAndIP(t *testing.T) {
 	beginParallel(t)
 	s, now := fixture(t)
-	h, _ := NewIngest(s, "", IngestLimits{})
+	h, _ := NewIngest(s, "", testLimits)
 	key := newKey(t)
 	e := envelope(t, key, "demo", now, strings.ReplaceAll(telemetryData, `"metrics":`, `"unknown":"canary-raw-123","metrics":`))
 	const forwarded = "192.0.2.240"

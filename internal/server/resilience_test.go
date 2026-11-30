@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -17,16 +18,25 @@ import (
 	"github.com/dellarb/quollcall/protocol"
 )
 
-func TestGlobalAndCardinalityLimits(t *testing.T) {
+func TestClientAndCardinalityLimits(t *testing.T) {
 	beginParallel(t)
 	s, now := fixture(t)
 	ctx := context.Background()
 	h, _ := NewIngest(s, "", IngestLimits{})
 	key := newKey(t)
-	for range maxRequestsPerSecond {
-		status(t, h, httptest.NewRequest("POST", protocol.TelemetryPath, nil), 415, "unsupported_media_type")
+	from := func(addr string, r *http.Request) *http.Request { r.RemoteAddr = addr; return r }
+	junk := func() *http.Request { return httptest.NewRequest("POST", protocol.TelemetryPath, nil) }
+	for range defaultRequestsPerMinute {
+		status(t, h, from("[2001:db8:1:2::1]:4000", junk()), 415, "unsupported_media_type")
 	}
-	status(t, h, signed(t, protocol.TelemetryPath, envelope(t, key, "demo", now, telemetryData), key), 429, "rate_limited")
+	// Another address in the same IPv6 /64 shares the bucket; other clients do not.
+	status(t, h, from("[2001:db8:1:2::ffff]:4000", signed(t, protocol.TelemetryPath, envelope(t, key, "demo", now, telemetryData), key)), 429, "rate_limited")
+	status(t, h, from("[2001:db8:1:3::1]:4000", junk()), 415, "unsupported_media_type")
+	status(t, h, junk(), 415, "unsupported_media_type")
+	s.now = func() time.Time { return now.Add(61 * time.Second) }
+	status(t, h, from("[2001:db8:1:2::1]:4000", junk()), 415, "unsupported_media_type")
+	s.now = func() time.Time { return now.Add(-time.Hour) }
+	status(t, h, from("[2001:db8:1:2::1]:4000", junk()), 415, "unsupported_media_type")
 	second := now.Add(time.Second)
 	s.now = func() time.Time { return second }
 	for range cap(h.slots) {
@@ -73,7 +83,7 @@ func TestGlobalAndCardinalityLimits(t *testing.T) {
 func TestSQLiteFullRollsBack(t *testing.T) {
 	beginParallel(t)
 	s, now := fixture(t)
-	h, _ := NewIngest(s, "", IngestLimits{})
+	h, _ := NewIngest(s, "", testLimits)
 	pages := scalar(t, s, "PRAGMA page_count")
 	if _, err := s.db.Exec(fmt.Sprintf("PRAGMA max_page_count=%d", pages)); err != nil {
 		t.Fatal(err)
@@ -133,7 +143,7 @@ func TestMigrateExistingSchema(t *testing.T) {
 func TestTrustedProxyBoundary(t *testing.T) {
 	beginParallel(t)
 	s, _ := fixture(t)
-	h, err := NewIngest(s, "10.1.0.0/16", IngestLimits{})
+	h, err := NewIngest(s, "10.1.0.0/16", testLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,12 +157,17 @@ func TestTrustedProxyBoundary(t *testing.T) {
 	if h.peer(r).String() != "203.0.113.5" {
 		t.Fatal("untrusted peer spoofed forwarded IP")
 	}
+	r.RemoteAddr = "10.1.0.3:4000"
+	r.Header.Set("X-Forwarded-For", "2001:db8:5:6:7:8:9:a")
+	if h.peer(r).String() != "2001:db8:5:6::" {
+		t.Fatalf("IPv6 peer not grouped by /64: %s", h.peer(r))
+	}
 }
 
 func TestSafeAccessLogging(t *testing.T) {
 	beginParallel(t)
 	s, now := fixture(t)
-	h, _ := NewIngest(s, "", IngestLimits{})
+	h, _ := NewIngest(s, "", testLimits)
 	var logs bytes.Buffer
 	public := Public(LogIngest(h.ServeHTTP, log.New(&logs, "", 0)))
 	key := newKey(t)

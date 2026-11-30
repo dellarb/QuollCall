@@ -110,7 +110,7 @@ func run() error {
 		value *int
 	}{
 		{"QUOLLCALL_MAX_CONCURRENT", &limits.Concurrent},
-		{"QUOLLCALL_MAX_REQUESTS_PER_SECOND", &limits.RequestsPerSecond},
+		{"QUOLLCALL_MAX_REQUESTS_PER_MINUTE", &limits.RequestsPerMinute},
 		{"QUOLLCALL_MAX_REGISTRATIONS_PER_HOUR", &limits.RegistrationsPerHour},
 	} {
 		if raw := os.Getenv(setting.name); raw != "" {

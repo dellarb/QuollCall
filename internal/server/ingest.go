@@ -24,9 +24,12 @@ import (
 )
 
 const (
-	maxRequestsPerSecond = 100
-	maxAdmissionsPerHour = 500
-	maxPeers             = 4096
+	defaultRequestsPerMinute = 5
+	maxRequestsPerMinute     = 600
+	maxAdmissionsPerHour     = 500
+	maxPeers                 = 4096
+	// Bounds memory for per-client request buckets (about 12 MB when full).
+	maxClients = 100_000
 )
 
 type rejection struct {
@@ -37,8 +40,6 @@ type rejection struct {
 }
 
 func (e rejection) Error() string { return e.code }
-
-var rateLimited = rejection{status: 429, code: "rate_limited", retry: 1}
 
 func deny(status int, code string) error { return rejection{status: status, code: code} }
 
@@ -68,7 +69,7 @@ type event struct {
 
 type IngestLimits struct {
 	Concurrent           int
-	RequestsPerSecond    int
+	RequestsPerMinute    int // per client: one IPv4 address or one IPv6 /64
 	RegistrationsPerHour int
 }
 
@@ -79,8 +80,9 @@ type Ingest struct {
 	trusted []netip.Prefix
 	notify  func(event)
 
-	requestMu    sync.Mutex
-	requestTimes []time.Time
+	clientMu    sync.Mutex
+	clients     map[netip.Addr][]int64
+	clientSweep time.Time
 
 	peerMu sync.Mutex
 	peers  map[netip.Addr]*peerHistory
@@ -93,19 +95,21 @@ type peerHistory struct {
 
 func NewIngest(store *Store, proxies string, limits IngestLimits) (*Ingest, error) {
 	for _, limit := range []struct {
-		field   *int
-		ceiling int
+		field             *int
+		fallback, ceiling int
 	}{
-		{&limits.Concurrent, 32}, {&limits.RequestsPerSecond, maxRequestsPerSecond}, {&limits.RegistrationsPerHour, maxAdmissionsPerHour},
+		{&limits.Concurrent, 32, 32}, {&limits.RequestsPerMinute, defaultRequestsPerMinute, maxRequestsPerMinute},
+		{&limits.RegistrationsPerHour, maxAdmissionsPerHour, maxAdmissionsPerHour},
 	} {
 		if *limit.field == 0 {
-			*limit.field = limit.ceiling
+			*limit.field = limit.fallback
 		}
 		if *limit.field < 1 || *limit.field > limit.ceiling {
 			return nil, errors.New("invalid ingestion resource limits")
 		}
 	}
-	h := &Ingest{store: store, limits: limits, slots: make(chan struct{}, limits.Concurrent), peers: make(map[netip.Addr]*peerHistory)}
+	h := &Ingest{store: store, limits: limits, slots: make(chan struct{}, limits.Concurrent),
+		peers: make(map[netip.Addr]*peerHistory), clients: make(map[netip.Addr][]int64)}
 	if strings.TrimSpace(proxies) != "" {
 		for _, value := range strings.Split(proxies, ",") {
 			p, err := netip.ParsePrefix(strings.TrimSpace(value))
@@ -118,7 +122,17 @@ func NewIngest(store *Store, proxies string, limits IngestLimits) (*Ingest, erro
 	return h, nil
 }
 
+// peer returns the rate-limit key for a request. IPv6 clients are grouped by
+// /64 because one host can freely rotate addresses inside its prefix.
 func (h *Ingest) peer(r *http.Request) netip.Addr {
+	ip := h.remote(r)
+	if ip.Is6() {
+		return netip.PrefixFrom(ip, 64).Masked().Addr()
+	}
+	return ip
+}
+
+func (h *Ingest) remote(r *http.Request) netip.Addr {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
@@ -152,21 +166,36 @@ func (h *Ingest) peer(r *http.Request) netip.Addr {
 	return ip
 }
 
-func (h *Ingest) allowAttempt(now time.Time) bool {
-	h.requestMu.Lock()
-	defer h.requestMu.Unlock()
-	expire := now.Add(-time.Second)
-	at := 0
-	for at < len(h.requestTimes) && !h.requestTimes[at].After(expire) {
-		at++
+// allowRequest applies the per-client request limit before any parsing.
+func (h *Ingest) allowRequest(ip netip.Addr, now time.Time) error {
+	h.clientMu.Lock()
+	defer h.clientMu.Unlock()
+	ms := now.UnixMilli()
+	cutoff := ms - time.Minute.Milliseconds()
+	// Times after now mean the wall clock stepped back; drop them so a bucket cannot stick.
+	stale := func(t int64) bool { return t <= cutoff || t > ms }
+	if d := h.clientSweep.Sub(now); d <= 0 || d > time.Minute {
+		for key, times := range h.clients {
+			if times = slices.DeleteFunc(times, stale); len(times) == 0 {
+				delete(h.clients, key)
+			} else {
+				h.clients[key] = times
+			}
+		}
+		h.clientSweep = now.Add(time.Minute)
 	}
-	h.requestTimes = slices.Delete(h.requestTimes, 0, at)
-	if len(h.requestTimes) >= h.limits.RequestsPerSecond {
-		return false
+	times, known := h.clients[ip]
+	if !known && len(h.clients) >= maxClients {
+		return rejection{status: 429, code: "rate_limited", retry: 60}
 	}
-	h.requestTimes = append(h.requestTimes, now)
-	slices.SortFunc(h.requestTimes, time.Time.Compare)
-	return true
+	times = slices.DeleteFunc(times, stale)
+	if len(times) >= h.limits.RequestsPerMinute {
+		wait := slices.Min(times) + time.Minute.Milliseconds() - ms
+		h.clients[ip] = times
+		return rejection{status: 429, code: "rate_limited", retry: int((wait + 999) / 1000)}
+	}
+	h.clients[ip] = append(times, ms)
+	return nil
 }
 
 func cutoffTimes(values []int64, cutoff int64) []int64 {
@@ -230,8 +259,9 @@ type submission struct {
 
 func (h *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	now := h.store.now().UTC()
-	if !h.allowAttempt(now) {
-		writeRejection(w, rateLimited)
+	ip := h.peer(r)
+	if err := h.allowRequest(ip, now); err != nil {
+		writeRejection(w, err)
 		return
 	}
 	select {
@@ -294,7 +324,7 @@ func (h *Ingest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	events, err := h.accept(ctx, s, h.peer(r), now)
+	events, err := h.accept(ctx, s, ip, now)
 	if err != nil {
 		writeRejection(w, err)
 		return

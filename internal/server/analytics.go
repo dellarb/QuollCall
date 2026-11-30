@@ -18,6 +18,10 @@ import (
 const dayMS = int64((24 * time.Hour) / time.Millisecond)
 const maxObservations = 100_000
 
+// deltaLookback bounds how far before a window counter deltas look for the
+// previous observation. The SDK reports at least every 30 days.
+const deltaLookback = 31 * dayMS
+
 var errRange = errors.New("too many observations; narrow the date range")
 
 type Window struct {
@@ -164,8 +168,10 @@ func (s *Store) observations(ctx context.Context, p string, w Window, envs []str
 	}
 	from, version := ` AND h.received>=? AND (?='' OR h.version=?)`, ""
 	previous := `NULL,'',''`
+	lookback := []any{}
 	if delta {
-		from = ""
+		from = " AND h.received>=?"
+		lookback = []any{w.From - deltaLookback}
 		version = ` WHERE received>=? AND (?='' OR version=?)`
 		previous = fmt.Sprintf(`lag(%s) OVER series,coalesce(lag(h.session_id) OVER series,''),coalesce(lag(h.version) OVER series,'')`, column)
 	}
@@ -184,7 +190,8 @@ func (s *Store) observations(ctx context.Context, p string, w Window, envs []str
 		map[bool]string{true: "WINDOW series AS (PARTITION BY h.fingerprint,h.environment,m.name ORDER BY h.received,h.id)"}[delta],
 		version)
 	args := audience(p, w, envs)
-	args = append(append(args[:3:3], args[5:]...), w.To, name, name, w.From, w.Version, w.Version, maxObservations+1)
+	args = append(append(args[:3:3], args[5:]...), w.To, name, name)
+	args = append(append(args, lookback...), w.From, w.Version, w.Version, maxObservations+1)
 	rows, err := list(ctx, s.db, func(r scanner) (Observation, error) {
 		var o Observation
 		err := r.Scan(&o.Time, &o.Fingerprint, &o.Name, &o.Version, &o.Environment, &o.Session, &o.Number, &o.Category, &o.Previous, &o.PreviousSession, &o.PreviousVersion)

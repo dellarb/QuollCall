@@ -86,7 +86,7 @@ func TestDashboardManagementAndXSS(t *testing.T) {
 	form = url.Values{"_csrf": {csrf[1]}, "proof": {"0"}, "name": {"Actual UI product"}, "telemetry": {"true"}}
 	status(t, a, uiRequest("POST", "/products/actual-ui/settings", form), 303, "")
 
-	h, _ := NewIngest(s, "", IngestLimits{})
+	h, _ := NewIngest(s, "", testLimits)
 	key := newKey(t)
 	e := envelope(t, key, "actual-ui", now, telemetryData)
 	status(t, h, signed(t, protocol.TelemetryPath, e, key), 201, "accepted")

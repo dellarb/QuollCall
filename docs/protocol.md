@@ -114,6 +114,7 @@ Errors have `{"code":"..."}` and may provide the following details.
 
 Defaults are one telemetry and five feedback requests accepted per identity
 per rolling hour, five new registrations and five feedback requests per peer
-IP per rolling hour. Additional server-wide request and admission limits
-apply. Endpoint version is in the path. Unknown fields may be added
+IP per rolling hour, and five requests of any kind per peer IP per rolling
+minute. IPv6 peers are grouped by /64. A server-wide new-registration limit
+also applies. Endpoint version is in the path. Unknown fields may be added
 compatibly. Success conveys no collection settings.

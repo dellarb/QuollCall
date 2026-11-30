@@ -72,7 +72,7 @@ func TestNotificationAdaptersAndDuplicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer n.Close()
-	h, _ := NewIngest(s, "", IngestLimits{})
+	h, _ := NewIngest(s, "", testLimits)
 	h.UseNotifier(n)
 	key := newKey(t)
 	f := envelope(t, key, "demo", now, `{"type":"bug","subject":"Important issue","message":"message-canary","reply_email":"secret@example.test","metadata":{"environment":"private-canary"}}`)
@@ -135,7 +135,7 @@ func TestRetentionBackupAndRestore(t *testing.T) {
 	s, now := fixture(t)
 	ctx := context.Background()
 	addProduct(t, s, "short", Settings{Proof: ptr(0), TelemetryDays: ptr(1), IdentityDays: ptr(2), FeedbackDays: ptr(30)})
-	h, _ := NewIngest(s, "", IngestLimits{})
+	h, _ := NewIngest(s, "", testLimits)
 	key := newKey(t)
 	e := envelope(t, key, "short", now, strings.ReplaceAll(telemetryData, `"metrics":`, `"unknown":"backup-raw-canary","metrics":`))
 	r := signed(t, protocol.TelemetryPath, e, key)

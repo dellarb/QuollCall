@@ -121,10 +121,8 @@ func (c *Client) prepare(ctx context.Context, difficulty int) (ed25519.PrivateKe
 	}
 	var start [8]byte
 	rand.Read(start[:])
-	work, cancel := context.WithTimeout(ctx, c.config.ProofTimeout)
-	defer cancel()
 	budget := min(c.config.MaxProofHashes, uint64(8)<<difficulty)
-	nonce, err := protocol.Grind(work, c.config.Product, pub, difficulty, binary.BigEndian.Uint64(start[:]), budget)
+	nonce, err := protocol.Grind(ctx, c.config.Product, pub, difficulty, binary.BigEndian.Uint64(start[:]), budget)
 	if err != nil {
 		return nil, 0, err
 	}

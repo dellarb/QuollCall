@@ -85,9 +85,14 @@ must be writable and should normally be under `/data`. Production per-product
 limits, retention, proof difficulty, metrics, feedback types, alerts, API
 tokens and backup scheduling live in SQLite and are managed in the dashboard.
 
-`QUOLLCALL_MAX_CONCURRENT`, `QUOLLCALL_MAX_REQUESTS_PER_SECOND` and
-`QUOLLCALL_MAX_REGISTRATIONS_PER_HOUR` can tighten the hard caps of 32, 100
-and 500. The default per-identity and per-IP policies remain independent.
+`QUOLLCALL_MAX_CONCURRENT` and `QUOLLCALL_MAX_REGISTRATIONS_PER_HOUR` can
+tighten the hard caps of 32 and 500. There is no server-wide request rate.
+Each client (one IPv4 address or one IPv6 /64) may send
+`QUOLLCALL_MAX_REQUESTS_PER_MINUTE` requests per rolling minute, default 5,
+maximum 600. Behind a proxy, set `QUOLLCALL_TRUSTED_PROXIES` as described
+above, or every client shares one bucket and the whole service is limited to
+that many requests per minute. The default per-identity and per-IP policies
+remain independent.
 `QUOLLCALL_LOG_LEVEL=off` is the default. `access` emits only a fixed route
 name, numeric status and timing.
 

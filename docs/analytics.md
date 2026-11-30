@@ -35,8 +35,8 @@ with categorical/boolean groups or up to ten numeric buckets.
 | Counter delta | Sum of comparable nonnegative observed differences, attributed to the later observation |
 
 Counter deltas compare consecutive observations for the same installation,
-environment and metric. A predecessor before the window can establish a
-baseline. Session changes establish a new baseline unless persistent counter
+environment and metric. A predecessor up to 31 days before the window can
+establish a baseline. Session changes establish a new baseline unless persistent counter
 semantics are enabled. A decrease or negative counter is treated as a reset
 with an unknown increment. There is no estimate for missing observations or
 activity before the baseline. No comparable interval yields a missing result.
