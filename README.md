@@ -1,5 +1,12 @@
 # QuollCall
 
+![Status: Development](https://img.shields.io/badge/status-development-red?style=for-the-badge)
+
+> [!CAUTION]
+> **Development build — public test.** QuollCall is under active development
+> and is being opened to the public for early testing. Expect breaking changes
+> and incomplete features. Do not rely on it for production data yet.
+
 QuollCall collects opt-in installation telemetry and explicitly submitted
 feedback for self-hosted software. It runs as one Go binary in one container
 with SQLite. Tiller Router and Mammoth Mail can integrate with the same public
@@ -94,8 +101,7 @@ tests stay skipped unless `QUOLLCALL_LOAD=1` or `QUOLLCALL_CALIBRATE=1`.
   personal information. [Privacy details](docs/privacy.md)
 
 QuollCall does not send its own telemetry. The SDK and protocol use the Go
-standard library. Those two directories carry MIT licenses. The collector
-and dashboard are licensed AGPL-3.0-only. See [LICENSE](LICENSE) and the per-package
+standard library. Those two directories carry MIT licenses. The collector and dashboard are licensed AGPL-3.0-only. See [LICENSE](LICENSE) and the per-package
 license files.
 
 The release candidate uses a provisional proof difficulty. See
