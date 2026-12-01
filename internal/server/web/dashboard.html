@@ -156,7 +156,7 @@
 <div><dt>Last 30 days</dt><dd>{{.Overview.Reporting30}}</dd></div>
 <div><dt>New</dt><dd>{{.Overview.NewlyReporting}}</dd></div>
 </dl>
-{{if .Overview.Trend}}{{template "chart" (plot "Reporting installations, rolling 7 days" "line" .Overview.Trend)}}
+{{if and .Overview.Trend .Overview.Reporting30}}{{template "chart" (plot "Reporting installations, rolling 7 days" "line" .Overview.Trend)}}
 {{else}}<p class="empty">No reports in this window. Installations appear once an SDK reports with the slug <code>{{.Product.Slug}}</code>.</p>{{end}}
 </section>
 <section class="needs" aria-labelledby="needs">

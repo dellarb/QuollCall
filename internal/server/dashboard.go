@@ -89,7 +89,11 @@ func share(part, whole int64) float64 {
 	if whole <= 0 {
 		return 0
 	}
-	return min(100, max(0, 100*float64(part)/float64(whole)))
+	if part <= 0 {
+		return 0
+	}
+	// Any usage at all stays visible as a sliver.
+	return min(100, max(.75, 100*float64(part)/float64(whole)))
 }
 
 // sections maps detail pages to the product tab they belong under.
