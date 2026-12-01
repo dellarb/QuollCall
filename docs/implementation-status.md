@@ -140,3 +140,7 @@ Status: in progress.
 
 ## Product deletion (settings page)
 - Added a "Delete this product" disclosure at the bottom of product settings. The operator must type the exact product name, then press a large red button. `POST /products/{slug}/delete` checks the name and deletes the product and all its data in one transaction. Decision: confirmation matches the display name (as requested), not the slug.
+
+## Feedback inbox actions
+- Opening new feedback marks it read. Mark unread and Archive return to the inbox; archived messages can be unarchived to read. The status selector is removed, while priority, tags and notes remain editable. The API's GET behavior is unchanged.
+- Docker test and vet checks passed: 32 tests passed, two skipped.

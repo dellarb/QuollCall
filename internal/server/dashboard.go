@@ -452,6 +452,9 @@ func (a *Admin) feedbackPage(w http.ResponseWriter, r *http.Request, p Product) 
 	if err != nil {
 		return err
 	}
+	if _, err := a.store.db.ExecContext(r.Context(), "UPDATE feedback SET status='read' WHERE product=? AND id=? AND status='new'", p.Slug, id); err != nil {
+		return err
+	}
 	f, err := a.store.feedbackItem(r.Context(), p.Slug, id)
 	if err != nil {
 		return err
@@ -477,11 +480,18 @@ func (a *Admin) feedbackUpdate(w http.ResponseWriter, r *http.Request, p Product
 		http.Redirect(w, r, "/products/"+p.Slug+"/feedback", 303)
 		return nil
 	case "save":
-		edit := FeedbackEdit{Status: ptr(r.PostForm.Get("status")), Priority: ptr(r.PostForm.Get("priority")),
+		edit := FeedbackEdit{Priority: ptr(r.PostForm.Get("priority")),
 			Tags: ptr(labelsFrom(r.PostForm.Get("tags"))), Notes: ptr(r.PostForm.Get("notes"))}
 		if err := a.store.editFeedback(ctx, p.Slug, id, edit); err != nil {
 			return err
 		}
+	case "unread", "archive", "unarchive":
+		status := map[string]string{"unread": "new", "archive": "archived", "unarchive": "read"}[r.PostForm.Get("op")]
+		if err := a.store.editFeedback(ctx, p.Slug, id, FeedbackEdit{Status: &status}); err != nil {
+			return err
+		}
+		http.Redirect(w, r, "/products/"+p.Slug+"/feedback", 303)
+		return nil
 	default:
 		return errInvalid
 	}

@@ -117,7 +117,7 @@ func TestDashboardManagementAndXSS(t *testing.T) {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 		}
 	}
-	triage := url.Values{"_csrf": {csrf[1]}, "op": {"save"}, "status": {"read"}, "priority": {"high"}, "tags": {"reviewed"}, "notes": {"operator note"}}
+	triage := url.Values{"_csrf": {csrf[1]}, "op": {"save"}, "priority": {"high"}, "tags": {"reviewed"}, "notes": {"operator note"}}
 	status(t, a, browser.request("POST", "/products/actual-ui/feedback/1", triage), 303, "")
 	status(t, a, browser.request("GET", "/products/actual-ui/feedback/1", nil), 200, "operator note")
 	csv := call(a, browser.request("GET", "/products/actual-ui/export/feedback", nil))
@@ -129,6 +129,47 @@ func TestDashboardManagementAndXSS(t *testing.T) {
 	del.Set("confirm", "Actual UI product")
 	status(t, a, browser.request("POST", "/products/actual-ui/delete", del), 303, "")
 	status(t, a, browser.request("GET", "/products/actual-ui", nil), 404, "")
+}
+
+func TestFeedbackInboxActions(t *testing.T) {
+	beginParallel(t)
+	s, now := fixture(t)
+	a := adminFixture(t, s)
+	browser := operatorFixture(a)
+	h, _ := NewIngest(s, "", testLimits)
+	key := newKey(t)
+	status(t, h, signed(t, protocol.FeedbackPath, envelope(t, key, "demo", now, feedbackData), key), 201, "accepted")
+	path := "/products/demo/feedback/1"
+	check := func(want string, unread int) {
+		t.Helper()
+		item, err := s.feedbackItem(context.Background(), "demo", 1)
+		if err != nil || item.Status != want || scalar(t, s, "SELECT count(*) FROM feedback WHERE status='new'") != unread {
+			t.Fatalf("status = %q, want %q, unread %d: %v", item.Status, want, unread, err)
+		}
+	}
+	post := func(op string) {
+		t.Helper()
+		res := call(a, browser.request("POST", path, url.Values{"_csrf": {browser.csrf}, "op": {op}}))
+		if res.Code != 303 || res.Header().Get("Location") != "/products/demo/feedback" {
+			t.Fatalf("%s: %d %s", op, res.Code, res.Header().Get("Location"))
+		}
+	}
+	check("new", 1)
+	page := call(a, browser.request("GET", path, nil))
+	if page.Code != 200 || !strings.Contains(page.Body.String(), "Mark unread") || !strings.Contains(page.Body.String(), ">Archive</button>") || strings.Contains(page.Body.String(), `name="status"`) {
+		t.Fatalf("feedback page: %d %s", page.Code, page.Body)
+	}
+	check("read", 0)
+	post("unread")
+	check("new", 1)
+	status(t, a, browser.request("GET", path, nil), 200, "Mark unread")
+	check("read", 0)
+	post("archive")
+	check("archived", 0)
+	status(t, a, browser.request("GET", path, nil), 200, "Unarchive")
+	check("archived", 0)
+	post("unarchive")
+	check("read", 0)
 }
 
 func TestAdminOriginFallback(t *testing.T) {

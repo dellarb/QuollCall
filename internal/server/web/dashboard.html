@@ -350,7 +350,8 @@
 
 {{define "message"}}
 {{with .Message}}
-<div class="title-row"><h2 class="page-title">{{if .Subject}}{{.Subject}}{{else}}Feedback #{{.ID}}{{end}}</h2>{{if eq .Status "new"}}<span class="stamp due">New</span>{{else if eq .Status "archived"}}<span class="stamp off">Archived</span>{{end}}</div>
+<div class="title-row"><h2 class="page-title">{{if .Subject}}{{.Subject}}{{else}}Feedback #{{.ID}}{{end}}</h2>{{if eq .Status "archived"}}<span class="stamp off">Archived</span>{{end}}
+<form method="post" class="actions">{{template "csrf" $}}<button class="quiet" name="op" value="unread">Mark unread</button>{{if eq .Status "archived"}}<button class="quiet" name="op" value="unarchive">Unarchive</button>{{else}}<button class="quiet" name="op" value="archive">Archive</button>{{end}}</form></div>
 <p class="meta">{{.Type}} · {{stamp .Received}} · version {{or .Version "—"}} · <a href="{{$.Base}}/installations/{{.Fingerprint}}">installation <code>{{short .Fingerprint}}</code></a></p>
 <div class="detail">
 <section>
@@ -359,8 +360,7 @@
 {{if .Metadata}}<dl class="facts">{{range $key,$label:=.Metadata}}<div><dt>{{$key}}</dt><dd>{{$label}}</dd></div>{{end}}</dl>{{end}}
 </section>
 <form method="post" class="side stack">{{template "csrf" $}}
-<div class="pair"><label>Status <select name="status">{{range options "new" "read" "archived"}}<option {{if eq . $.Message.Status}}selected{{end}}>{{.}}</option>{{end}}</select></label>
-<label>Priority <select name="priority">{{range options "low" "normal" "high"}}<option {{if eq . $.Message.Priority}}selected{{end}}>{{.}}</option>{{end}}</select></label></div>
+<label>Priority <select name="priority">{{range options "low" "normal" "high"}}<option {{if eq . $.Message.Priority}}selected{{end}}>{{.}}</option>{{end}}</select></label>
 <label>Tags <input name="tags" value="{{join .Tags ", "}}" placeholder="Comma-separated"></label>
 <label>Notes <textarea name="notes" maxlength="2000" rows="4">{{.Notes}}</textarea></label>
 <div class="actions"><button name="op" value="save">Save</button><button class="danger" name="op" value="delete">Delete</button></div>
