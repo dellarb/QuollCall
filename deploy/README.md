@@ -22,14 +22,15 @@ the source checkout.
 ```sh
 install -m 600 .env.example .env
 sudo install -d -o 65532 -g 65532 -m 700 data
-docker run --rm -it ghcr.io/dellarb/quollcall:1.0.0-rc.1 hash-password
 ```
 
-Use a unique password. The password command reads it from an echo-free TTY
-or from standard input and prints the Argon2id hash. Paste the exact hash into
-`.env` as `QUOLLCALL_ADMIN_HASH` between single quotes, following the
-example file. Compose removes the enclosing quotes and passes the literal
-`$argon2id$` framing. Leave the dollar signs as printed.
+Set `QUOLLCALL_ADMIN_PASSWORD` in `.env` to a unique password of 12 or more
+characters, between single quotes. The server hashes it with Argon2id at
+startup and keeps only the hash in memory. `.env` then holds the plain
+password, so keep it private (mode 600). If you prefer not to store the
+password, set `QUOLLCALL_ADMIN_HASH` to the output of
+`docker run --rm -it ghcr.io/dellarb/quollcall:1.0.0-rc.1 hash-password`
+instead. Set exactly one of the two.
 
 Set `QUOLLCALL_ADMIN_USER` and `QUOLLCALL_ADMIN_ORIGIN` to the configured
 private origin, without any trailing slash. Leave the loopback value for a

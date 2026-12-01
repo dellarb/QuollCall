@@ -1,0 +1,12 @@
+# Minimal QuollCall: one container, one data folder, loopback ports only.
+# Setup and run steps are in README.md. For production use deploy/docker-compose.yml.
+services:
+  quollcall:
+    image: ghcr.io/dellarb/quollcall:1.0.0-rc.1
+    env_file: .env
+    ports:
+      - "127.0.0.1:8080:8080" # public ingestion: put TLS (proxy or tunnel) in front
+      - "127.0.0.1:8081:8081" # private dashboard and admin API: never publish publicly
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

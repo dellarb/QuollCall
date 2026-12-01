@@ -80,6 +80,25 @@ func healthcheck() error {
 	return nil
 }
 
+// adminHash returns the Argon2id hash that the admin login checks. A plain
+// QUOLLCALL_ADMIN_PASSWORD is hashed here, once, at startup; only the hash is kept.
+func adminHash() (string, error) {
+	password, hash := os.Getenv("QUOLLCALL_ADMIN_PASSWORD"), os.Getenv("QUOLLCALL_ADMIN_HASH")
+	switch {
+	case password != "" && hash != "":
+		return "", errors.New("set QUOLLCALL_ADMIN_PASSWORD or QUOLLCALL_ADMIN_HASH, not both")
+	case password != "":
+		out, err := server.HashPassword([]byte(password))
+		if err != nil {
+			return "", fmt.Errorf("QUOLLCALL_ADMIN_PASSWORD: %w", err)
+		}
+		return out, nil
+	case hash != "":
+		return hash, nil
+	}
+	return "", errors.New("set QUOLLCALL_ADMIN_PASSWORD (or QUOLLCALL_ADMIN_HASH)")
+}
+
 func run() error {
 	if len(os.Args) > 1 {
 		if len(os.Args) == 2 {
@@ -92,8 +111,12 @@ func run() error {
 		}
 		return errors.New("usage: quollcall [hash-password|healthcheck]")
 	}
-	if os.Getenv("QUOLLCALL_ADMIN_USER") == "" || os.Getenv("QUOLLCALL_ADMIN_HASH") == "" {
-		return errors.New("set QUOLLCALL_ADMIN_USER and QUOLLCALL_ADMIN_HASH")
+	if os.Getenv("QUOLLCALL_ADMIN_USER") == "" {
+		return errors.New("set QUOLLCALL_ADMIN_USER and QUOLLCALL_ADMIN_PASSWORD")
+	}
+	hash, err := adminHash()
+	if err != nil {
+		return err
 	}
 	capacity, err := strconv.ParseInt(env("QUOLLCALL_CAPACITY_BYTES", "5000000000"), 10, 64)
 	if err != nil || capacity < 1048576 {
@@ -134,7 +157,7 @@ func run() error {
 		return errors.New("QUOLLCALL_LOG_LEVEL must be off or access")
 	}
 	public := server.HTTP(env("QUOLLCALL_PUBLIC_ADDR", ":8080"), server.Public(publicHandler))
-	admin, err := server.NewAdmin(store, os.Getenv("QUOLLCALL_ADMIN_USER"), os.Getenv("QUOLLCALL_ADMIN_HASH"), os.Getenv("QUOLLCALL_ADMIN_ORIGIN"))
+	admin, err := server.NewAdmin(store, os.Getenv("QUOLLCALL_ADMIN_USER"), hash, os.Getenv("QUOLLCALL_ADMIN_ORIGIN"))
 	if err != nil {
 		return err
 	}
