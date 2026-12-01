@@ -20,10 +20,28 @@ approved reports. Headline metrics are selected by the operator.
 
 ## Local quick start
 
-From the source checkout, build the image, then edit
-`examples/simple/docker-compose.yml` and replace `change-this-password` with
-your own password (12 or more characters). The example publishes both ports on
-all network interfaces; use it only on a trusted network.
+The simple Compose setup uses a username and password in the file and publishes
+both ports on all network interfaces. Replace `change-this-password` with your
+own password (12 or more characters), and use this example only on a trusted
+network.
+
+```yaml
+services:
+  quollcall:
+    image: ghcr.io/dellarb/quollcall:1.0.0-rc.1
+    environment:
+      QUOLLCALL_ADMIN_USER: operator
+      QUOLLCALL_ADMIN_PASSWORD: change-this-password
+    ports:
+      - "8080:8080"
+      - "8081:8081"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+```
+
+Save this as `examples/simple/docker-compose.yml`. From the source checkout,
+build the image and prepare its data folder:
 
 ```sh
 docker build -t ghcr.io/dellarb/quollcall:1.0.0-rc.1 .
