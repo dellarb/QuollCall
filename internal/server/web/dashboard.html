@@ -332,7 +332,7 @@
 <thead><tr><th scope="col">Subject</th><th scope="col">Type</th><th scope="col">Priority</th><th scope="col">Received</th></tr></thead>
 <tbody>{{range .Feedback}}<tr class="{{.Status}}">
 <td><a href="{{$.Base}}/feedback/{{.ID}}">{{if .Subject}}{{.Subject}}{{else}}Feedback #{{.ID}}{{end}}</a>{{if eq .Status "new"}} <span class="stamp due">New</span>{{else if eq .Status "archived"}} <span class="stamp off">Archived</span>{{end}}</td>
-<td>{{.Type}}</td><td>{{if eq .Priority "high"}}<span class="stamp bad">High</span>{{else}}{{.Priority}}{{end}}</td><td class="nowrap">{{stamp .Received}}</td></tr>{{end}}</tbody></table></div>
+<td>{{.Type}}</td><td>{{if eq .Priority "high"}}<span class="stamp">High</span>{{else}}{{.Priority}}{{end}}</td><td class="nowrap">{{stamp .Received}}</td></tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">No feedback here.</p>{{end}}{{template "pageLinks" .}}{{end}}
 
 {{define "message"}}

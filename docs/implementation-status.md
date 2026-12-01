@@ -47,3 +47,38 @@ Status: in progress.
   actions (`actions/checkout`, `actions/setup-go`) were updated from version
   tags to exact commit SHAs so a workflow run can no longer be silently altered
   by an upstream tag move.
+
+## Milestone: admin UI redesign ("Station Timetable")
+
+- **What changed:** the private dashboard now has a new visual world, chosen
+  by the user: a yellow timetable band, white sheet, ruled tables, status
+  stamps, and version adoption drawn as a route line. Product context is in
+  `PRODUCT.md`, the design system in `DESIGN.md`, and the direction contract in
+  `.impeccable/surfaces/`.
+- **Navigation (user-approved restructure):** the long home page is split
+  into three:
+  - **Products** (`/`): a table showing reporting in the last 7 days and
+    unread feedback.
+  - **System** (`/system`): storage, backups and defaults for all products.
+  - **API tokens** (`/tokens`).
+
+  POST routes are unchanged; their redirects now point at the new pages.
+- **Font:** Archivo (OFL-1.1, licence embedded as
+  `web/archivo-OFL.txt`) is self-hosted at `/assets/archivo.woff2`. The CSP
+  gained `font-src 'self'`; nothing is fetched from third parties.
+- **Overview:** the page leads with reporting counts and the trend, beside a
+  "Needs you" board (unread feedback, error increments in the window, stopped
+  reporting). The overview handler now also loads the window's error summary.
+- **Charts:** the SVG stretches to its container and its axis labels are
+  HTML, so text no longer scales with chart width. Line charts have hover
+  columns instead of dots.
+- **Settings:** fields are grouped into Collection, Retention and Labels, with
+  shorter labels and units. Product settings show the inherited system default
+  as the placeholder. Alert destination fields show only for the selected type,
+  using pure-CSS `:has()`.
+- **Wording:** throughout, labels are shortened and redundant headings
+  removed.
+- **Copy-check test updates:** the tests asserting page text now look for
+  "Reports" instead of "Telemetry snapshots" and "Observations" instead of
+  "Metric observations". The token assertions moved to `/tokens`.
+- **Deferred:** no dark theme, and no relative ("3 days ago") timestamps.

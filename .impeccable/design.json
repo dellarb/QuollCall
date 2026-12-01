@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T00:00:00Z",
+  "title": "Design System: QuollCall Admin",
+  "extensions": {
+    "colorMeta": {
+      "ink": { "role": "neutral", "displayName": "Timetable Ink", "canonical": "#121417" },
+      "ink-2": { "role": "neutral", "displayName": "Second Ink", "canonical": "#474c54" },
+      "ink-3": { "role": "neutral", "displayName": "Faded Ink", "canonical": "#696e76" },
+      "field": { "role": "neutral", "displayName": "Field Grey", "canonical": "#8e939b" },
+      "rule": { "role": "neutral", "displayName": "Hairline", "canonical": "#dddcd6" },
+      "sheet": { "role": "neutral", "displayName": "Sheet", "canonical": "#ffffff" },
+      "sheet-2": { "role": "neutral", "displayName": "Proof Grey", "canonical": "#f3f3f0" },
+      "timetable-yellow": { "role": "primary", "displayName": "Timetable Yellow", "canonical": "#f2c500" },
+      "yellow-soft": { "role": "primary", "displayName": "Needs-You Wash", "canonical": "#fff3b8" },
+      "route-blue": { "role": "secondary", "displayName": "Route Blue", "canonical": "#1f4ea8" },
+      "blue-soft": { "role": "secondary", "displayName": "Route Wash", "canonical": "#e9eef8" },
+      "signal-red": { "role": "tertiary", "displayName": "Signal Red", "canonical": "#c22420" },
+      "red-soft": { "role": "tertiary", "displayName": "Alarm Wash", "canonical": "#fcebea" },
+      "go-green": { "role": "tertiary", "displayName": "Go Green", "canonical": "#0b7a55" }
+    },
+    "typographyMeta": {
+      "headline": { "displayName": "Headline", "purpose": "Product name inside the yellow band." },
+      "display": { "displayName": "Display", "purpose": "Stat-row and headline-metric figures." },
+      "title": { "displayName": "Title", "purpose": "Page titles." },
+      "section": { "displayName": "Section", "purpose": "h2 section heads." },
+      "body": { "displayName": "Body", "purpose": "Running text and table cells." },
+      "label": { "displayName": "Label", "purpose": "Table headers." },
+      "stamp": { "displayName": "Stamp", "purpose": "Uppercase status stamps only." }
+    },
+    "shadows": [],
+    "motion": [
+      { "name": "ease-control", "value": "150ms ease-out", "purpose": "Button colour changes; disabled under prefers-reduced-motion." }
+    ],
+    "breakpoints": [
+      { "name": "narrow", "value": "36rem" },
+      { "name": "stack", "value": "60rem" }
+    ]
+  },
+  "components": [
+    { "name": "Primary Button", "kind": "button", "refersTo": "button-primary", "description": "Ink command button for the main action." },
+    { "name": "Quiet Button", "kind": "button", "refersTo": "button-quiet", "description": "Secondary action on white." },
+    { "name": "Danger Button", "kind": "button", "refersTo": "button-danger", "description": "Destructive action, red outline." },
+    { "name": "Text Field", "kind": "input", "refersTo": "input", "description": "Labelled input with near-square corners and optional unit cap." },
+    { "name": "Shell Band", "kind": "nav", "refersTo": "shell-band", "description": "Yellow header band with wordmark, main nav and product tabs." },
+    { "name": "Status Stamps", "kind": "chip", "refersTo": "stamp", "description": "Uppercase outlined state marks; Due is solid yellow." },
+    { "name": "Ruled Table", "kind": "custom", "description": "Heavy ink header rule, hairline rows, tabular figures, cancel-in-place rows." },
+    { "name": "Needs-You Board", "kind": "custom", "description": "Ruled count list; non-zero rows wash yellow." },
+    { "name": "Route Line", "kind": "custom", "description": "Version adoption as stations on an ink track; newest filled blue." }
+  ],
+  "narrative": {
+    "northStar": "The Station Timetable",
+    "keyCharacteristics": [
+      "White sheet, ink text, one yellow shell band closed by a 3px ink rule.",
+      "Ruled tables and ruled stat rows; no cards, no shadows.",
+      "Near-square corners (2px) on every control.",
+      "One variable grotesk (Archivo), tabular figures everywhere.",
+      "Uppercase outlined status stamps; cancelled rows struck through in place.",
+      "Charts in route blue; version adoption drawn as a route line."
+    ],
+    "rules": [
+      { "name": "The Reserved Yellow Rule", "body": "Yellow appears only in the shell band and on things that need the operator.", "section": "colors" },
+      { "name": "The One Meaning Rule", "body": "Blue is data and navigation, red is error or danger, green is a healthy stamp.", "section": "colors" },
+      { "name": "The Tabular Figure Rule", "body": "Tabular numerals everywhere; numbers right-align in tables.", "section": "typography" },
+      { "name": "The Rule-Not-Card Rule", "body": "A block begins with a 2px ink rule and ends with hairlines; never boxed or shadowed.", "section": "elevation" }
+    ]
+  }
+}
