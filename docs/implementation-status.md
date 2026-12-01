@@ -19,6 +19,10 @@ Status: in progress.
 
 ## Decisions
 
+- **Optional collection URL:** `QUOLLCALL_PUBLIC_URL` can be omitted. A supplied
+  value is still validated, and the dashboard hides its Collection URL row
+  when the setting is empty.
+
 - **Data directory initialization:** Compose runs a short-lived Alpine helper
   with only the ownership capability to prepare an empty root-owned bind mount.
   It leaves non-empty directories and their contents untouched. The separate

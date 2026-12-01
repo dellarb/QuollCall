@@ -157,7 +157,7 @@ func validOrigin(origin string) bool {
 }
 
 func (a *Admin) UseOperations(m *Maintenance, n *Notifier, publicURL string) error {
-	if !validOrigin(publicURL) {
+	if publicURL != "" && !validOrigin(publicURL) {
 		return errors.New("invalid QUOLLCALL_PUBLIC_URL")
 	}
 	a.maintenance, a.notifier, a.publicURL = m, n, publicURL
