@@ -19,6 +19,10 @@ Status: in progress.
 
 ## Decisions
 
+- **Simple Compose example:** the README quick start now uses credentials in
+  `examples/simple/docker-compose.yml` and publishes ports 8080 and 8081 on all
+  interfaces, as requested. The README warns that this is for trusted networks.
+
 - **Publish triggers:** manual dispatch plus `v*` tags, not every push to
   `main`. The owner asked for this so ordinary commits don't build images.
 - **Release tag:** `v1.0.0-rc.1`, matching the `1.0.0-rc.1` image tag used in

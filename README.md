@@ -20,14 +20,14 @@ approved reports. Headline metrics are selected by the operator.
 
 ## Local quick start
 
-From the source checkout, build the image, then set up the simple compose
-example. Edit `.env` and replace the placeholder `QUOLLCALL_ADMIN_PASSWORD`
-with your own password (12 or more characters).
+From the source checkout, build the image, then edit
+`examples/simple/docker-compose.yml` and replace `change-this-password` with
+your own password (12 or more characters). The example publishes both ports on
+all network interfaces; use it only on a trusted network.
 
 ```sh
 docker build -t ghcr.io/dellarb/quollcall:1.0.0-rc.1 .
 cd examples/simple
-install -m 600 .env.example .env
 sudo install -d -o 65532 -g 65532 -m 700 data
 ```
 
@@ -38,9 +38,9 @@ docker compose up -d --pull never
 curl --fail http://127.0.0.1:8080/healthz
 ```
 
-Open the private dashboard, sign in as `operator` with your password, and
-create a product with slug `example`.
-[Open the loopback dashboard](http://127.0.0.1:8081/)
+Open the private dashboard at [http://localhost:8081/](http://localhost:8081/),
+sign in as `operator` with your password, and create a product with slug
+`example`.
 
 Run the independent Go consumer with Go 1.26 or newer. It reports only when
 opted in and sends the sample feedback after turning reporting off.
