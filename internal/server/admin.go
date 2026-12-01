@@ -104,18 +104,8 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.uiMux.ServeHTTP(w, r.WithContext(context.WithValue(ctx, sessionCSRFKey{}, csrf)))
 }
 
-func (a *Admin) requestOrigin(r *http.Request) string {
-	if a.origin != "" {
-		return a.origin
-	}
-	if r.TLS != nil {
-		return "https://" + r.Host
-	}
-	return "http://" + r.Host
-}
-
 func (a *Admin) checkForm(w http.ResponseWriter, r *http.Request) error {
-	if !sameOrigin(r, a.requestOrigin(r)) {
+	if a.origin != "" && !sameOrigin(r, a.origin) {
 		return deny(http.StatusForbidden, "invalid_origin")
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)

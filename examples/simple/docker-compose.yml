@@ -31,6 +31,8 @@ services:
     environment:
       QUOLLCALL_ADMIN_USER: operator
       QUOLLCALL_ADMIN_PASSWORD: change-this-password
+      # QUOLLCALL_PUBLIC_URL: http://quollcall.example.com
+      # QUOLLCALL_ADMIN_ORIGIN: http://quollcall.example.com
     ports:
       - "8080:8080" # public ingestion
       - "8081:8081" # private dashboard and admin API

@@ -19,9 +19,14 @@ Status: in progress.
 
 ## Decisions
 
+- **Optional admin origin:** when unset, form origin checks are disabled while
+  CSRF tokens remain required. The dashboard and startup logs warn about origin
+  checks, proxy cookie security and notification links. The simple Compose
+  example documents both optional URL settings.
+
 - **Dashboard form origins:** when a browser omits Origin, accept a single
   same-origin Referer together with the existing CSRF token. An explicit Origin
-  remains authoritative; proxy deployments must configure the browser origin.
+  remains authoritative when an admin origin is configured.
 
 - **Optional collection URL:** `QUOLLCALL_PUBLIC_URL` can be omitted. A supplied
   value is still validated, and the dashboard hides its Collection URL row

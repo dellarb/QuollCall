@@ -104,7 +104,7 @@ func loginTarget(value string) string {
 
 func (a *Admin) login(w http.ResponseWriter, r *http.Request) {
 	id := cookieValue(r, sessionCookie)
-	view := dashboardView{Page: "login", Title: "Sign in", Next: loginTarget(r.URL.Query().Get("next"))}
+	view := dashboardView{Page: "login", Title: "Sign in", Next: loginTarget(r.URL.Query().Get("next")), OriginUnset: a.origin == ""}
 	view.CSRF = cookieValue(r, loginCookie)
 	status := http.StatusOK
 	switch r.Method {

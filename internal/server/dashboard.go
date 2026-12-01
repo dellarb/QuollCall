@@ -39,6 +39,7 @@ var dashboard = template.Must(template.New("dashboard").Funcs(template.FuncMap{
 type dashboardView struct {
 	Page, Title, CSRF, Base, Secret, PublicURL string
 	Username, LoginError                       string
+	OriginUnset                                bool
 	Product                                    Product
 	Products                                   []Product
 	Global                                     Settings
@@ -105,6 +106,7 @@ var sections = map[string]string{"installation": "installations", "metric": "met
 func (a *Admin) html(w http.ResponseWriter, r *http.Request, v dashboardView) error {
 	v.CSRF, _ = r.Context().Value(sessionCSRFKey{}).(string)
 	v.PublicURL = a.publicURL
+	v.OriginUnset = a.origin == ""
 	if v.Product.Slug != "" {
 		v.Base = "/products/" + v.Product.Slug
 	}

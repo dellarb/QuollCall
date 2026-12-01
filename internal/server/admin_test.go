@@ -155,6 +155,34 @@ func TestAdminOriginFallback(t *testing.T) {
 	}
 }
 
+func TestAdminWithoutOrigin(t *testing.T) {
+	beginParallel(t)
+	s, _ := fixture(t)
+	a := adminFixture(t, s)
+	a.origin = ""
+	browser := operatorFixture(a)
+	status(t, a, browser.request("GET", "/", nil), 200, "QUOLLCALL_ADMIN_ORIGIN is not set")
+	status(t, a, formRequest("GET", "/login", nil), 200, "QUOLLCALL_ADMIN_ORIGIN is not set")
+	form := url.Values{"name": {"Proxy"}, "slug": {"proxy"}}
+	r := browser.request("POST", "/products", form)
+	r.Header.Set("Origin", "https://proxy.example")
+	status(t, a, r, 403, "invalid csrf")
+	form.Set("_csrf", browser.csrf)
+	r = browser.request("POST", "/products", form)
+	r.Header.Set("Origin", "https://proxy.example")
+	status(t, a, r, 303, "")
+	login := call(a, formRequest("GET", "/login", nil))
+	cookie := responseCookie(t, login, loginCookie)
+	r = formRequest("POST", "/login", url.Values{"_csrf": {cookie.Value}, "username": {testUser}, "password": {testPassword}})
+	r.Header.Set("Origin", "https://proxy.example")
+	r.AddCookie(cookie)
+	status(t, a, r, 303, "")
+	a.origin = testOrigin
+	if strings.Contains(call(a, browser.request("GET", "/", nil)).Body.String(), "QUOLLCALL_ADMIN_ORIGIN is not set") {
+		t.Fatal("warning shown with configured origin")
+	}
+}
+
 func shorten(fp string) string { return fp[:12] }
 
 func TestAdminTokensAndScopes(t *testing.T) {

@@ -37,12 +37,14 @@ password, set `QUOLLCALL_ADMIN_HASH` to the output of
 `docker run --rm -it ghcr.io/dellarb/quollcall:1.0.0-rc.1 hash-password`
 instead. Set exactly one of the two.
 
-Set `QUOLLCALL_ADMIN_USER` to the operator's username and
-`QUOLLCALL_ADMIN_ORIGIN` to the configured private origin, without any
-trailing slash. Leave the loopback origin for a local-only install.
-`QUOLLCALL_PUBLIC_URL` is optional. When set, it must be
-the valid public collection origin shown to operators; omit it to hide the
-Collection URL row in the dashboard.
+Set `QUOLLCALL_ADMIN_USER` to the operator's username. Optionally set
+`QUOLLCALL_ADMIN_ORIGIN` to the exact browser-facing dashboard origin, without
+a trailing slash. When unset, form origin checks are disabled and a warning
+appears in the dashboard and logs; CSRF token checks remain enabled. Behind an
+HTTPS proxy, set it to the HTTPS origin so cookies have the Secure flag.
+Otherwise notification links use localhost and cookies may lack that flag.
+`QUOLLCALL_PUBLIC_URL` is optional. When set, it must be the valid public
+collection origin shown to operators; omit it to hide the Collection URL row.
 Startup rejects missing or invalid admin credentials.
 
 ```sh

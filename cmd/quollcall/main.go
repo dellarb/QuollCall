@@ -161,6 +161,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if os.Getenv("QUOLLCALL_ADMIN_ORIGIN") == "" {
+		log.Print("WARNING: QUOLLCALL_ADMIN_ORIGIN is not set; dashboard origin checks are disabled, HTTPS proxy cookies may lack Secure, and notification links use localhost")
+	}
 	notifications, err := server.NewNotifier(store, os.Getenv("QUOLLCALL_ADMIN_ORIGIN"))
 	if err != nil {
 		return err

@@ -30,6 +30,7 @@
 </div>{{end}}
 </header>
 <main id="content" class="wrap{{if eq .Page "login"}} login{{end}}">
+{{if .OriginUnset}}<p class="alert" role="alert">Warning: QUOLLCALL_ADMIN_ORIGIN is not set. Origin checks are disabled; CSRF tokens remain enabled. Behind an HTTPS proxy, cookies may lack the Secure flag and notification links will use localhost. Set it to the dashboard’s browser-facing origin.</p>{{end}}
 {{if eq .Page "login"}}{{template "login" .}}
 {{else if eq .Page "home"}}{{template "home" .}}
 {{else if eq .Page "system"}}{{template "system" .}}
