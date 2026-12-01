@@ -116,3 +116,19 @@ Status: in progress.
     product tabs wrap instead of being clipped.
   - **Detector:** `flat-type-hierarchy` is suppressed for `dashboard.html`,
     because the tight type scale is intentional for an Operate surface.
+
+## Milestone: operator sign-in
+
+- The private dashboard now uses a server-rendered sign-in form in the
+  Station Timetable design. Operators return to the page and filters they
+  opened, and can sign out from the dashboard header.
+- Sessions are held in memory for up to eight hours, capped at 256 active
+  sessions, and cleared at restart. Sign-out revokes the current session.
+  Login keeps the existing Argon2id verification and throttling. Browser
+  forms use same-origin checks and a CSRF token tied to the login form or
+  session. HTTPS origins get Secure cookies, including behind a configured
+  private TLS proxy. The admin API continues to use Bearer tokens.
+- Docker test and vet checks passed with 30 tests passed and two opt-in
+  tests skipped. Chromium verified desktop and mobile rendering, focus,
+  credential errors, the return link and sign-out. The final visual review
+  ran inline because the project hook blocked the separate reviewer.

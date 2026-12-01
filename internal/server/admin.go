@@ -18,10 +18,10 @@ import (
 
 type Admin struct {
 	store       *Store
-	basic       *basicAuth
+	operator    *operatorAuth
+	sessions    operatorSessions
 	origin      string
 	publicURL   string
-	csrf        string
 	apiMux      *http.ServeMux
 	uiMux       *http.ServeMux
 	maintenance *Maintenance
@@ -29,14 +29,14 @@ type Admin struct {
 }
 
 func NewAdmin(store *Store, user, hash, origin string) (*Admin, error) {
-	basic, err := newBasicAuth(user, hash)
+	operator, err := newOperatorAuth(user, hash)
 	if err != nil {
 		return nil, err
 	}
 	if origin != "" && !validOrigin(origin) {
 		return nil, errors.New("invalid QUOLLCALL_ADMIN_ORIGIN")
 	}
-	a := &Admin{store: store, basic: basic, origin: origin, csrf: protocol.RandomID(), apiMux: http.NewServeMux(), uiMux: http.NewServeMux()}
+	a := &Admin{store: store, operator: operator, origin: origin, apiMux: http.NewServeMux(), uiMux: http.NewServeMux()}
 	a.apiRoutes()
 	a.uiRoutes()
 	return a, nil
@@ -61,35 +61,73 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.apiMux.ServeHTTP(w, r)
 		return
 	}
-	if status := a.basic.check(r); status != 200 {
-		basicChallenge(w, status)
+	switch r.URL.Path {
+	case "/assets/style.css", "/assets/archivo.woff2":
+		a.uiMux.ServeHTTP(w, r)
+		return
+	case "/login":
+		a.login(w, r)
+		return
+	}
+	id := cookieValue(r, sessionCookie)
+	csrf := a.sessions.csrf(id)
+	if csrf == "" {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			target := loginTarget(r.URL.RequestURI())
+			http.Redirect(w, r, "/login?"+url.Values{"next": {target}}.Encode(), http.StatusSeeOther)
+			return
+		}
+		adminError(w, deny(http.StatusUnauthorized, "sign_in_required"), false)
 		return
 	}
 	if r.Method == http.MethodPost {
-		origin := a.origin
-		if origin == "" {
-			scheme := "http"
-			if r.TLS != nil {
-				scheme = "https"
-			}
-			origin = scheme + "://" + r.Host
-		}
-		if !sameOrigin(r, origin) {
-			adminError(w, deny(403, "invalid_origin"), false)
+		if err := a.checkForm(w, r); err != nil {
+			adminError(w, err, false)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
-		if err := r.ParseForm(); err != nil {
-			adminError(w, errInvalid, false)
-			return
-		}
-		tokens := r.PostForm["_csrf"]
-		if len(tokens) != 1 || subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(a.csrf)) != 1 {
-			adminError(w, deny(403, "invalid_csrf"), false)
+		if !validCSRF(r, csrf) {
+			adminError(w, deny(http.StatusForbidden, "invalid_csrf"), false)
 			return
 		}
 	}
-	a.uiMux.ServeHTTP(w, r)
+	if r.URL.Path == "/logout" {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+			return
+		}
+		a.sessions.revoke(id)
+		a.setBrowserCookie(w, r, sessionCookie, "", "/", -1)
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	a.uiMux.ServeHTTP(w, r.WithContext(context.WithValue(ctx, sessionCSRFKey{}, csrf)))
+}
+
+func (a *Admin) requestOrigin(r *http.Request) string {
+	if a.origin != "" {
+		return a.origin
+	}
+	if r.TLS != nil {
+		return "https://" + r.Host
+	}
+	return "http://" + r.Host
+}
+
+func (a *Admin) checkForm(w http.ResponseWriter, r *http.Request) error {
+	if !sameOrigin(r, a.requestOrigin(r)) {
+		return deny(http.StatusForbidden, "invalid_origin")
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	if err := r.ParseForm(); err != nil {
+		return errInvalid
+	}
+	return nil
+}
+
+func validCSRF(r *http.Request, expected string) bool {
+	tokens := r.PostForm["_csrf"]
+	return expected != "" && len(tokens) == 1 && subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(expected)) == 1
 }
 
 func adminError(w http.ResponseWriter, err error, json bool) {

@@ -37,9 +37,10 @@ password, set `QUOLLCALL_ADMIN_HASH` to the output of
 `docker run --rm -it ghcr.io/dellarb/quollcall:1.0.0-rc.1 hash-password`
 instead. Set exactly one of the two.
 
-Set `QUOLLCALL_ADMIN_USER` and `QUOLLCALL_ADMIN_ORIGIN` to the configured
-private origin, without any trailing slash. Leave the loopback value for a
-local-only install. `QUOLLCALL_PUBLIC_URL` is optional. When set, it must be
+Set `QUOLLCALL_ADMIN_USER` to the operator's username and
+`QUOLLCALL_ADMIN_ORIGIN` to the configured private origin, without any
+trailing slash. Leave the loopback origin for a local-only install.
+`QUOLLCALL_PUBLIC_URL` is optional. When set, it must be
 the valid public collection origin shown to operators; omit it to hide the
 Collection URL row in the dashboard.
 Startup rejects missing or invalid admin credentials.
@@ -50,10 +51,10 @@ curl --fail http://127.0.0.1:8080/healthz
 docker compose exec -T quollcall /quollcall healthcheck
 ```
 
-Sign in to the private admin interface and create a product. There are no
-products in an empty deployment. Browser-managed Basic Auth has no application
-logout session. Close the private browsing context or clear its stored
-credentials to sign out. Restart the service to rotate the username/hash.
+Sign in to the private admin interface and create your first product. Use
+**Sign out** in the header to end the current browser session. Sessions expire
+after eight hours and are cleared on service restart. Restart the service to
+apply a username or password change.
 [Open the loopback dashboard](http://127.0.0.1:8081/)
 
 ## Public and private routing
@@ -67,11 +68,11 @@ infrastructure privacy boundaries.
 
 Access port **8081 privately**, for example by SSH port forward or a trusted
 TLS reverse proxy over a private network. Admin credentials must travel over
-trusted transport. Configure the actual private browser origin when terminating
-TLS at a proxy so form Origin validation succeeds. Never expose the private
-listener through the public tunnel or proxy route. If a proxy is itself a
-container, connect it to an explicit private Docker network and use service
-addressing for just the listener it serves.
+trusted transport. Configure the actual HTTPS browser origin when terminating
+TLS at a proxy so form origin validation and secure session cookies work.
+Never expose the private listener through the public tunnel or proxy route.
+If a proxy is itself a container, connect it to an explicit private Docker
+network and use service addressing for just the listener it serves.
 
 By default QuollCall rate-limits by TCP peer address. Behind a shared proxy
 this means one shared IP bucket. To use the proxy-provided client IP instead,

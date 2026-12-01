@@ -37,13 +37,28 @@ func adminFixture(t testing.TB, s *Store) *Admin {
 	return a
 }
 
-func uiRequest(method, path string, form url.Values) *http.Request {
+func formRequest(method, path string, form url.Values) *http.Request {
 	r := httptest.NewRequest(method, testOrigin+path, strings.NewReader(form.Encode()))
-	r.SetBasicAuth(testUser, testPassword)
 	if method == "POST" {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.Header.Set("Origin", testOrigin)
 	}
+	return r
+}
+
+type operatorBrowser struct {
+	cookie *http.Cookie
+	csrf   string
+}
+
+func operatorFixture(a *Admin) operatorBrowser {
+	id := a.sessions.start(time.Now())
+	return operatorBrowser{cookie: &http.Cookie{Name: sessionCookie, Value: id}, csrf: a.sessions.csrf(id)}
+}
+
+func (b operatorBrowser) request(method, path string, form url.Values) *http.Request {
+	r := formRequest(method, path, form)
+	r.AddCookie(b.cookie)
 	return r
 }
 
@@ -60,11 +75,8 @@ func TestDashboardManagementAndXSS(t *testing.T) {
 	beginParallel(t)
 	s, now := fixture(t)
 	a := adminFixture(t, s)
-	status(t, a, httptest.NewRequest("GET", testOrigin+"/", nil), 401, "Unauthorized")
-	bad := uiRequest("GET", "/", nil)
-	bad.SetBasicAuth(testUser, "wrong")
-	status(t, a, bad, 401, "Unauthorized")
-	page := call(a, uiRequest("GET", "/", nil))
+	browser := operatorFixture(a)
+	page := call(a, browser.request("GET", "/", nil))
 	if page.Code != 200 || !strings.Contains(page.Body.String(), "Create product") || page.Header().Get("Cache-Control") != "no-store" ||
 		!strings.Contains(page.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
 		t.Fatalf("home: %d %s", page.Code, page.Body)
@@ -74,17 +86,17 @@ func TestDashboardManagementAndXSS(t *testing.T) {
 		t.Fatal("missing CSRF token")
 	}
 	form := url.Values{"name": {"Actual UI product"}, "slug": {"actual-ui"}}
-	status(t, a, uiRequest("POST", "/products", form), 403, "invalid csrf")
+	status(t, a, browser.request("POST", "/products", form), 403, "invalid csrf")
 	form.Set("_csrf", csrf[1])
-	cross := uiRequest("POST", "/products", form)
+	cross := browser.request("POST", "/products", form)
 	cross.Header.Set("Origin", "https://cross-origin.example")
 	status(t, a, cross, 403, "invalid origin")
-	res := call(a, uiRequest("POST", "/products", form))
+	res := call(a, browser.request("POST", "/products", form))
 	if res.Code != 303 || res.Header().Get("Location") != "/products/actual-ui/settings" {
 		t.Fatalf("create product: %d %s", res.Code, res.Body)
 	}
 	form = url.Values{"_csrf": {csrf[1]}, "proof": {"0"}, "name": {"Actual UI product"}, "telemetry": {"true"}}
-	status(t, a, uiRequest("POST", "/products/actual-ui/settings", form), 303, "")
+	status(t, a, browser.request("POST", "/products/actual-ui/settings", form), 303, "")
 
 	h, _ := NewIngest(s, "", testLimits)
 	key := newKey(t)
@@ -93,22 +105,22 @@ func TestDashboardManagementAndXSS(t *testing.T) {
 	f := envelope(t, key, "actual-ui", now, `{"type":"bug","subject":"=2+2","message":"<script>alert(1)</script>","reply_email":"ops@example.test"}`)
 	status(t, h, signed(t, protocol.FeedbackPath, f, key), 201, "accepted")
 	dist := url.Values{"_csrf": {csrf[1]}, "kind": {"number"}, "format": {"number"}, "chart": {"line"}, "aggregation": {"latest"}, "enabled": {"1"}, "headline": {"1"}}
-	status(t, a, uiRequest("POST", "/products/actual-ui/metrics/requests", dist), 303, "")
+	status(t, a, browser.request("POST", "/products/actual-ui/metrics/requests", dist), 303, "")
 	fp := eFingerprint(t, key)
 	for path, content := range map[string]string{
 		"": "Headline metrics", "/installations": shorten(fp), "/installations/" + fp: "Reports",
 		"/metrics": "requests", "/metrics/requests": "Observations", "/errors": "timeouts",
 		"/feedback": "=2&#43;2", "/feedback/1": "&lt;script&gt;alert(1)&lt;/script&gt;",
 	} {
-		w := call(a, uiRequest("GET", "/products/actual-ui"+path, nil))
+		w := call(a, browser.request("GET", "/products/actual-ui"+path, nil))
 		if w.Code != 200 || !strings.Contains(w.Body.String(), content) || strings.Contains(w.Body.String(), "<script>") || strings.Contains(w.Body.String(), "ZgotmplZ") {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 		}
 	}
 	triage := url.Values{"_csrf": {csrf[1]}, "op": {"save"}, "status": {"read"}, "priority": {"high"}, "tags": {"reviewed"}, "notes": {"operator note"}}
-	status(t, a, uiRequest("POST", "/products/actual-ui/feedback/1", triage), 303, "")
-	status(t, a, uiRequest("GET", "/products/actual-ui/feedback/1", nil), 200, "operator note")
-	csv := call(a, uiRequest("GET", "/products/actual-ui/export/feedback", nil))
+	status(t, a, browser.request("POST", "/products/actual-ui/feedback/1", triage), 303, "")
+	status(t, a, browser.request("GET", "/products/actual-ui/feedback/1", nil), 200, "operator note")
+	csv := call(a, browser.request("GET", "/products/actual-ui/export/feedback", nil))
 	if csv.Code != 200 || !strings.Contains(csv.Body.String(), "'=2+2") || !strings.Contains(csv.Header().Get("Content-Type"), "text/csv") {
 		t.Fatalf("CSV formula not escaped: %d %s", csv.Code, csv.Body)
 	}
@@ -118,7 +130,8 @@ func TestAdminOriginFallback(t *testing.T) {
 	beginParallel(t)
 	s, _ := fixture(t)
 	a := adminFixture(t, s)
-	form := url.Values{"_csrf": {a.csrf}, "name": {"Fallback"}, "slug": {"fallback"}}
+	browser := operatorFixture(a)
+	form := url.Values{"_csrf": {browser.csrf}, "name": {"Fallback"}, "slug": {"fallback"}}
 	for _, tc := range []struct {
 		name, origin, referer string
 		want                  int
@@ -129,7 +142,7 @@ func TestAdminOriginFallback(t *testing.T) {
 		{"wrong origin with valid referer", "https://evil.example", testOrigin + "/", 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := uiRequest("POST", "/products", form)
+			r := browser.request("POST", "/products", form)
 			r.Header.Del("Origin")
 			if tc.origin != "" {
 				r.Header.Set("Origin", tc.origin)
@@ -148,9 +161,10 @@ func TestAdminTokensAndScopes(t *testing.T) {
 	beginParallel(t)
 	s, now := fixture(t)
 	a := adminFixture(t, s)
+	browser := operatorFixture(a)
 	secretPattern := regexp.MustCompile(`qc_[a-zA-Z0-9_-]{43}`)
 	create := func(name, write string) string {
-		res := call(a, uiRequest("POST", "/tokens", url.Values{"_csrf": {a.csrf}, "name": {name}, "write": {write}}))
+		res := call(a, browser.request("POST", "/tokens", url.Values{"_csrf": {browser.csrf}, "name": {name}, "write": {write}}))
 		secret := secretPattern.FindString(res.Body.String())
 		if res.Code != 200 || len(secret) != 46 {
 			t.Fatalf("token not issued: %d %s", res.Code, res.Body)
@@ -177,12 +191,12 @@ func TestAdminTokensAndScopes(t *testing.T) {
 	status(t, a, bearerRequest("GET", "/products/api", reader, ""), 200, "Updated")
 	status(t, a, bearerRequest("GET", "/products/api/overview", reader, ""), 200, "reporting_7d")
 	status(t, a, bearerRequest("POST", "/tokens", writer, `{"name":"forbidden"}`), 404, "")
-	status(t, a, uiRequest("GET", "/tokens", nil), 200, "writer")
-	status(t, a, uiRequest("GET", "/system", nil), 200, "Back up now")
-	if secretPattern.MatchString(call(a, uiRequest("GET", "/tokens", nil)).Body.String()) {
+	status(t, a, browser.request("GET", "/tokens", nil), 200, "writer")
+	status(t, a, browser.request("GET", "/system", nil), 200, "Back up now")
+	if secretPattern.MatchString(call(a, browser.request("GET", "/tokens", nil)).Body.String()) {
 		t.Fatal("dashboard exposed token again")
 	}
-	status(t, a, uiRequest("POST", "/tokens/"+writerID+"/revoke", url.Values{"_csrf": {a.csrf}}), 303, "")
+	status(t, a, browser.request("POST", "/tokens/"+writerID+"/revoke", url.Values{"_csrf": {browser.csrf}}), 303, "")
 	status(t, a, bearerRequest("GET", "/products", writer, ""), 401, "invalid_token")
 	expires := now.Add(time.Hour).UnixMilli()
 	expiring, err := s.createToken(ctx, "expiring", false, &expires)

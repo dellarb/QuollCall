@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -13,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -63,18 +61,15 @@ func HashPassword(password []byte) (string, error) {
 		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(digest)), nil
 }
 
-type basicAuth struct {
-	password   passwordHash
-	username   [32]byte
-	key        [32]byte
-	slots      chan struct{}
-	mu         sync.Mutex
-	recent     []time.Time
-	cached     []byte
-	validUntil time.Time
+type operatorAuth struct {
+	password passwordHash
+	username [32]byte
+	slots    chan struct{}
+	mu       sync.Mutex
+	recent   []time.Time
 }
 
-func newBasicAuth(user, encoded string) (*basicAuth, error) {
+func newOperatorAuth(user, encoded string) (*operatorAuth, error) {
 	if user == "" || len(user) > 128 || strings.Contains(user, ":") || !protocol.CleanText(user, 128, false) {
 		return nil, errors.New("invalid QUOLLCALL_ADMIN_USER")
 	}
@@ -85,9 +80,7 @@ func newBasicAuth(user, encoded string) (*basicAuth, error) {
 	if err != nil {
 		return nil, errors.New("invalid QUOLLCALL_ADMIN_HASH")
 	}
-	a := &basicAuth{username: sha256.Sum256([]byte(user)), password: hash, slots: make(chan struct{}, 2)}
-	rand.Read(a.key[:])
-	return a, nil
+	return &operatorAuth{username: sha256.Sum256([]byte(user)), password: hash, slots: make(chan struct{}, 2)}, nil
 }
 
 func privateHeaders(w http.ResponseWriter) {
@@ -99,32 +92,22 @@ func privateHeaders(w http.ResponseWriter) {
 	h.Set("Referrer-Policy", "same-origin")
 }
 
-func (a *basicAuth) check(r *http.Request) int {
-	headers := r.Header.Values("Authorization")
-	if len(headers) != 1 || len(headers[0]) > 2048 {
-		return 401
+const loginRetrySeconds = 10
+
+func (a *operatorAuth) check(user, password string) int {
+	if user == "" || password == "" || len(password) > 1024 || len(user) > 128 {
+		return http.StatusUnauthorized
 	}
-	user, password, ok := r.BasicAuth()
-	if !ok || len(password) > 1024 || len(user) > 128 {
-		return 401
-	}
-	mac := hmac.New(sha256.New, a.key[:])
-	mac.Write([]byte(headers[0]))
-	auth := mac.Sum(nil)
-	now := time.Now()
 	a.mu.Lock()
-	if now.Before(a.validUntil) && hmac.Equal(auth, a.cached) {
-		a.mu.Unlock()
-		return 200
-	}
+	now := time.Now()
 	at := 0
-	for at < len(a.recent) && now.Sub(a.recent[at]) >= 10*time.Second {
+	for at < len(a.recent) && now.Sub(a.recent[at]) >= loginRetrySeconds*time.Second {
 		at++
 	}
 	a.recent = a.recent[at:]
 	if len(a.recent) >= 30 {
 		a.mu.Unlock()
-		return 429
+		return http.StatusTooManyRequests
 	}
 	select {
 	case a.slots <- struct{}{}:
@@ -132,19 +115,16 @@ func (a *basicAuth) check(r *http.Request) int {
 		a.mu.Unlock()
 	default:
 		a.mu.Unlock()
-		return 429
+		return http.StatusTooManyRequests
 	}
 	defer func() { <-a.slots }()
 	p := a.password
 	digest := argon2.IDKey([]byte(password), p.salt, p.iterations, p.memory, p.parallel, 32)
 	who := sha256.Sum256([]byte(user))
 	if subtle.ConstantTimeCompare(who[:], a.username[:])&subtle.ConstantTimeCompare(digest, p.digest) != 1 {
-		return 401
+		return http.StatusUnauthorized
 	}
-	a.mu.Lock()
-	a.cached, a.validUntil = auth, time.Now().Add(2*time.Minute)
-	a.mu.Unlock()
-	return 200
+	return http.StatusOK
 }
 
 type Token struct {
@@ -206,13 +186,4 @@ func (s *Store) checkBearer(ctx context.Context, r *http.Request) (bool, error) 
 		return false, deny(401, "invalid_token")
 	}
 	return writable, err
-}
-
-func basicChallenge(w http.ResponseWriter, code int) {
-	if code == 429 {
-		w.Header().Set("Retry-After", strconv.Itoa(10))
-	} else {
-		w.Header().Set("WWW-Authenticate", `Basic realm="QuollCall", charset="UTF-8"`)
-	}
-	http.Error(w, http.StatusText(code), code)
 }

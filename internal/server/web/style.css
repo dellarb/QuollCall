@@ -44,8 +44,9 @@ a:hover { text-decoration-thickness: 2px; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.25rem; }
 .brand { font-weight: 800; font-stretch: var(--narrow); font-size: 1.3rem; letter-spacing: -.02em; }
 .main-nav { display: flex; gap: .25rem; }
-.main-nav a { padding: .35rem .65rem; font-weight: 500; border-radius: 2px; }
-.main-nav a:hover { background: rgb(18 20 23 / .08); }
+.main-nav a, .main-nav .sign-out { padding: .35rem .65rem; font-weight: 500; border-radius: 2px; }
+.main-nav .sign-out { min-height: 100%; border: 0; background: transparent; color: var(--ink); font-size: inherit; }
+.main-nav a:hover, .main-nav .sign-out:hover { background: rgb(18 20 23 / .08); }
 .main-nav [aria-current] { background: var(--ink); color: var(--yellow); }
 .product-head { padding-top: .6rem; }
 .product-head h1 { margin: 0 0 .5rem; font-size: 2rem; line-height: 1.1; font-weight: 750; font-stretch: var(--narrow); letter-spacing: -.025em; overflow-wrap: anywhere; }
@@ -68,6 +69,14 @@ code { font: 500 .875em/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .break { overflow-wrap: anywhere; }
 .empty { color: var(--ink-2); padding: 1.25rem 0; border-block: 1px solid var(--rule); margin: 0; }
 .alert { background: var(--red-soft); color: var(--red); border-top: 3px solid var(--red); padding: .75rem 1rem; font-weight: 600; }
+
+.wrap.login { width: min(100% - 2.5rem, 26rem); padding-block: clamp(3rem, 10vw, 8rem) 4rem; }
+.login-title { font-size: 2rem; font-weight: 750; font-stretch: var(--narrow); letter-spacing: -.025em; margin-bottom: 1.25rem; }
+.login-form { border-top: 2px solid var(--ink); padding-top: 1.25rem; }
+.login-form .alert { margin: 0; }
+.login-form label input, .login-form button { min-height: 3rem; }
+.login-form label input { font-size: 16px; }
+.login-form button { margin-top: .25rem; }
 
 /* Toolbars and filters */
 .toolbar, .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.25rem; margin-bottom: 1.25rem; }
@@ -260,7 +269,7 @@ h2 .note { font-size: .8rem; font-weight: 600; color: var(--ink-2); border: 1.5p
 @media (max-width: 36rem) {
   .wrap { width: min(100% - 1.5rem, 76rem); }
   .bar { flex-wrap: wrap; padding-block: .4rem; }
-  .main-nav a { padding-inline: .5rem; }
+  .main-nav a, .main-nav .sign-out { padding-inline: .5rem; }
   .figures dd { font-size: 1.9rem; }
   .tabs { gap: 0 1rem; }
   .route svg { display: none; }

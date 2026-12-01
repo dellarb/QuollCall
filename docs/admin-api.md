@@ -1,9 +1,9 @@
 # Private administration API
 
 Use the private listener with `Authorization: Bearer <token>`. Create or
-revoke tokens on the Basic Auth dashboard. A token is displayed once, hashed
-in SQLite, and either read-only or read/write. Revocation and expiry take
-effect on the next request. The API has no token management or credential
+revoke tokens after signing in to the operator dashboard. A token is displayed
+once, hashed in SQLite, and either read-only or read/write. Revocation and
+expiry take effect on the next request. The API has no token management or credential
 routes. The public listener has no administration routes.
 
 All paths below are relative to `/api/v1/admin`. Product routes use

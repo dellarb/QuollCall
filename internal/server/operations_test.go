@@ -109,10 +109,11 @@ func TestNotificationSettingsAndInterruption(t *testing.T) {
 	beginParallel(t)
 	s, _ := fixture(t)
 	a := adminFixture(t, s)
-	cfg := url.Values{"_csrf": {a.csrf}, "name": {"Fixture"}, "kind": {"webhook"},
+	browser := operatorFixture(a)
+	cfg := url.Values{"_csrf": {browser.csrf}, "name": {"Fixture"}, "kind": {"webhook"},
 		"url": {"https://notify.example/secret-suffix"}, "secret": {"secret-token"}, "event": {"feedback"}}
-	status(t, a, uiRequest("POST", "/products/demo/destinations", cfg), 303, "")
-	w := call(a, uiRequest("GET", "/products/demo/settings", nil))
+	status(t, a, browser.request("POST", "/products/demo/destinations", cfg), 303, "")
+	w := call(a, browser.request("GET", "/products/demo/settings", nil))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Fixture") ||
 		strings.Contains(w.Body.String(), "secret-token") || strings.Contains(w.Body.String(), "secret-suffix") {
 		t.Fatalf("notification dashboard leaked config or unavailable: %d", w.Code)

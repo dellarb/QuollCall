@@ -20,7 +20,7 @@ Privacy-first, self-hosted telemetry for self-hosted software: opt-in only, no t
 
 ## Operating Context
 
-- Private admin UI on a separate listener (behind HTTP Basic auth), never public.
+- Private admin UI on a separate listener with an operator sign-in page.
 - Per product: overview, installations, metrics, error counters, feedback inbox, settings (collection, retention, notification destinations).
 - System-wide: product list, global defaults, storage and backups, admin API tokens.
 - Notifications go out via webhook, ntfy or Mammoth Mail; links in them point back into the admin.

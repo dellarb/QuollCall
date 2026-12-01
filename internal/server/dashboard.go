@@ -38,6 +38,7 @@ var dashboard = template.Must(template.New("dashboard").Funcs(template.FuncMap{
 
 type dashboardView struct {
 	Page, Title, CSRF, Base, Secret, PublicURL string
+	Username, LoginError                       string
 	Product                                    Product
 	Products                                   []Product
 	Global                                     Settings
@@ -101,8 +102,9 @@ func share(part, whole int64) float64 {
 // sections maps detail pages to the product tab they belong under.
 var sections = map[string]string{"installation": "installations", "metric": "metrics", "message": "feedback"}
 
-func (a *Admin) html(w http.ResponseWriter, v dashboardView) error {
-	v.CSRF, v.PublicURL = a.csrf, a.publicURL
+func (a *Admin) html(w http.ResponseWriter, r *http.Request, v dashboardView) error {
+	v.CSRF, _ = r.Context().Value(sessionCSRFKey{}).(string)
+	v.PublicURL = a.publicURL
 	if v.Product.Slug != "" {
 		v.Base = "/products/" + v.Product.Slug
 	}
@@ -113,11 +115,16 @@ func (a *Admin) html(w http.ResponseWriter, v dashboardView) error {
 	if s, ok := sections[v.Page]; ok {
 		v.Section = s
 	}
+	return renderDashboard(w, http.StatusOK, v)
+}
+
+func renderDashboard(w http.ResponseWriter, status int, v dashboardView) error {
 	var b bytes.Buffer
 	if err := dashboard.ExecuteTemplate(&b, "layout", v); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
 	w.Write(b.Bytes())
 	return nil
 }
@@ -170,7 +177,7 @@ func (a *Admin) uiRoutes() {
 			}
 			summaries = append(summaries, productSummary{Product: p, Reporting7: o.Reporting7, Unread: o.UnreadFeedback})
 		}
-		return a.html(w, dashboardView{Page: "home", Title: "Products", Summaries: summaries})
+		return a.html(w, r, dashboardView{Page: "home", Title: "Products", Summaries: summaries})
 	})
 	register("GET /system", func(w http.ResponseWriter, r *http.Request) error {
 		settings, err := a.store.defaults(r.Context())
@@ -184,14 +191,14 @@ func (a *Admin) uiRoutes() {
 		if a.notifier != nil {
 			ops.DroppedAlerts = a.notifier.dropped.Load()
 		}
-		return a.html(w, dashboardView{Page: "system", Title: "System", Global: settings, Ops: ops})
+		return a.html(w, r, dashboardView{Page: "system", Title: "System", Global: settings, Ops: ops})
 	})
 	register("GET /tokens", func(w http.ResponseWriter, r *http.Request) error {
 		tokens, err := a.store.tokens(r.Context())
 		if err != nil {
 			return err
 		}
-		return a.html(w, dashboardView{Page: "tokens", Title: "API tokens", Tokens: tokens})
+		return a.html(w, r, dashboardView{Page: "tokens", Title: "API tokens", Tokens: tokens})
 	})
 	register("POST /products", func(w http.ResponseWriter, r *http.Request) error {
 		p := Product{Slug: strings.TrimSpace(r.PostForm.Get("slug")), Name: strings.TrimSpace(r.PostForm.Get("name"))}
@@ -234,7 +241,7 @@ func (a *Admin) uiRoutes() {
 		if err != nil {
 			return err
 		}
-		return a.html(w, dashboardView{Page: "secret", Title: "API token", Secret: token})
+		return a.html(w, r, dashboardView{Page: "secret", Title: "API token", Secret: token})
 	})
 	register("POST /tokens/{id}/revoke", func(w http.ResponseWriter, r *http.Request) error {
 		if !protocol.ID.MatchString(r.PathValue("id")) {
@@ -383,7 +390,7 @@ func (a *Admin) productPage(w http.ResponseWriter, r *http.Request, p Product) e
 	if err != nil {
 		return err
 	}
-	return a.html(w, view)
+	return a.html(w, r, view)
 }
 
 func (a *Admin) installationPage(w http.ResponseWriter, r *http.Request, p Product) error {
@@ -401,7 +408,7 @@ func (a *Admin) installationPage(w http.ResponseWriter, r *http.Request, p Produ
 		return err
 	}
 	prev, next := pageLinks(r, page, len(history))
-	return a.html(w, dashboardView{Page: "installation", Title: "Installation", Product: p, Installation: i, History: history, Prev: prev, Next: next})
+	return a.html(w, r, dashboardView{Page: "installation", Title: "Installation", Product: p, Installation: i, History: history, Prev: prev, Next: next})
 }
 
 func (a *Admin) installationUpdate(w http.ResponseWriter, r *http.Request, p Product) error {
@@ -441,7 +448,7 @@ func (a *Admin) feedbackPage(w http.ResponseWriter, r *http.Request, p Product) 
 	if err != nil {
 		return err
 	}
-	return a.html(w, dashboardView{Page: "message", Title: "Feedback", Product: p, Message: f, Deliveries: deliveries})
+	return a.html(w, r, dashboardView{Page: "message", Title: "Feedback", Product: p, Message: f, Deliveries: deliveries})
 }
 
 func (a *Admin) feedbackUpdate(w http.ResponseWriter, r *http.Request, p Product) error {
@@ -494,7 +501,7 @@ func (a *Admin) metricPage(w http.ResponseWriter, r *http.Request, p Product) er
 		return err
 	}
 	prev, next := pageLinks(r, page, len(report.History))
-	return a.html(w, dashboardView{Page: "metric", Title: m.Name, Product: p, Window: window, Query: query, Metric: report, Labels: labels, Prev: prev, Next: next})
+	return a.html(w, r, dashboardView{Page: "metric", Title: m.Name, Product: p, Window: window, Query: query, Metric: report, Labels: labels, Prev: prev, Next: next})
 }
 
 func (a *Admin) metricUpdate(w http.ResponseWriter, r *http.Request, p Product) error {

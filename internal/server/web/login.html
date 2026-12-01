@@ -1,0 +1,16 @@
+{{/* SPDX-License-Identifier: AGPL-3.0-only */}}
+{{define "login"}}
+<h1 class="login-title">Sign in to QuollCall</h1>
+<form class="login-form stack" method="post" action="/login">
+{{template "csrf" .}}
+<input type="hidden" name="next" value="{{.Next}}">
+{{if .LoginError}}<p class="alert" id="login-error" role="alert">{{.LoginError}}</p>{{end}}
+<label for="login-username">Username
+<input id="login-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="{{.Username}}" required maxlength="128">
+</label>
+<label for="login-password">Password
+<input id="login-password" type="password" name="password" autocomplete="current-password" required maxlength="1024"{{if .LoginError}} aria-describedby="login-error"{{end}}>
+</label>
+<button type="submit">Sign in</button>
+</form>
+{{end}}

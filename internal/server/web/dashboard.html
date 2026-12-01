@@ -12,12 +12,15 @@
 <a class="skip" href="#content">Skip to content</a>
 <header class="band">
 <div class="wrap bar">
+{{if eq .Page "login"}}<span class="brand">QuollCall</span>{{else}}
 <a class="brand" href="/">QuollCall</a>
 <nav class="main-nav" aria-label="Main">
 <a href="/" {{if eq .Page "home"}}aria-current="page"{{else if .Base}}aria-current="true"{{end}}>Products</a>
 <a href="/system" {{if eq .Page "system"}}aria-current="page"{{end}}>System</a>
 <a href="/tokens" {{if or (eq .Page "tokens") (eq .Page "secret")}}aria-current="page"{{end}}>API tokens</a>
+<form method="post" action="/logout">{{template "csrf" .}}<button class="sign-out" type="submit">Sign out</button></form>
 </nav>
+{{end}}
 </div>
 {{if .Base}}<div class="wrap product-head">
 <h1>{{.Product.Name}}</h1>
@@ -26,8 +29,9 @@
 </nav>
 </div>{{end}}
 </header>
-<main id="content" class="wrap">
-{{if eq .Page "home"}}{{template "home" .}}
+<main id="content" class="wrap{{if eq .Page "login"}} login{{end}}">
+{{if eq .Page "login"}}{{template "login" .}}
+{{else if eq .Page "home"}}{{template "home" .}}
 {{else if eq .Page "system"}}{{template "system" .}}
 {{else if eq .Page "tokens"}}{{template "tokens" .}}
 {{else if eq .Page "secret"}}{{template "secret" .}}
