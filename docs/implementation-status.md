@@ -39,5 +39,11 @@ Status: in progress.
 - **Go version:** CI and the release test job use Go `1.26.x`, matching the
   Dockerfile. The Go-via-Docker skill still mentions 1.24, which is out of
   date.
-- **Deferred:** image signing (cosign), SBOMs, and pinning the existing
-  `test.yml` actions to SHAs.
+- **Deferred:** image signing (cosign) and SBOMs.
+
+## Milestone: pinned CI actions
+
+- **CI action pins:** the `Test` workflow (`.github/workflows/test.yml`)
+  actions (`actions/checkout`, `actions/setup-go`) were updated from version
+  tags to exact commit SHAs so a workflow run can no longer be silently altered
+  by an upstream tag move.
