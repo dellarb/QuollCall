@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "internal/server/web/dashboard.html"
+        ],
+        "createdAt": "2026-12-01T10:36:04.816Z",
+        "reason": "agent decision: Operate-mode admin intentionally uses a tight 1.125-1.2 scale (operate.md); figures at 2.5rem carry the strong step"
+      }
+    ]
+  }
+}

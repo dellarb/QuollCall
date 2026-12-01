@@ -82,3 +82,19 @@ Status: in progress.
   "Reports" instead of "Telemetry snapshots" and "Observations" instead of
   "Metric observations". The token assertions moved to `/tokens`.
 - **Deferred:** no dark theme, and no relative ("3 days ago") timestamps.
+- **Finish-review fixes:**
+  - **Distribution charts:** numeric buckets now sort by their lower bound.
+    They were sorted as text, which put `1.0e+09` before `1.5e+08`.
+  - **Bucket labels:** the dashboard shows them in the metric's units. The
+    API labels are unchanged.
+  - **Number formatting:** whole numbers get thousands separators, and chart
+    maximums round up to a clean value.
+  - **Headline metrics:** they show which headline environments they cover.
+  - **Installation reports:** they render as name/value pairs instead of raw
+    JSON, with zero error counts left out.
+  - **Status stamps:** normal states are now plain text, so stamps mark only
+    exceptions.
+  - **Narrow screens:** the version route line becomes a station list, and the
+    product tabs wrap instead of being clipped.
+  - **Detector:** `flat-type-hierarchy` is suppressed for `dashboard.html`,
+    because the tight type scale is intentional for an Operate surface.

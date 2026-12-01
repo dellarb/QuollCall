@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -23,7 +24,7 @@ var assets embed.FS
 
 var dashboard = template.Must(template.New("dashboard").Funcs(template.FuncMap{
 	"stamp": stamp, "short": func(s string) string { return s[:min(len(s), 12)] },
-	"json": jsonText, "join": strings.Join, "value": metricValue,
+	"json": jsonText, "number": number, "bin": binLabel, "join": strings.Join, "value": metricValue,
 	"options":  func(values ...string) []string { return values },
 	"settings": settingGroup, "bytes": humanBytes, "route": versionRoute, "share": share, "observed": observed, "pair": func(s, d Settings, inherit bool) settingsPair { return settingsPair{s, d, inherit} },
 	"subscribed": subscribed, "newDestination": newDestination, "yesno": func(v *bool) string {
@@ -59,6 +60,7 @@ type dashboardView struct {
 	Destinations                               []Destination
 	Deliveries                                 []Delivery
 	Summaries                                  []productSummary
+	HeadlineEnvs                               []string
 	Section                                    string
 }
 
@@ -315,6 +317,9 @@ func (a *Admin) productPage(w http.ResponseWriter, r *http.Request, p Product) e
 		metrics, err := a.store.metrics(ctx, p.Slug)
 		if err != nil {
 			return err
+		}
+		if query.Get("environment") == "" {
+			view.HeadlineEnvs = settings.HeadlineEnvs
 		}
 		for _, m := range metrics {
 			if m.Headline && m.Aggregation != "" {
@@ -699,6 +704,59 @@ func metricValue(m Measure, definition Metric) string {
 		}
 		return fmt.Sprintf("%.4g %s", x, unit)
 	default:
+		return grouped(x)
+	}
+}
+
+// grouped formats a number for reading: whole numbers get thousands
+// separators (44,700); anything else keeps six significant digits.
+func grouped(x float64) string {
+	if x != math.Trunc(x) || math.Abs(x) >= 1e15 {
 		return fmt.Sprintf("%.6g", x)
 	}
+	digits := strconv.FormatInt(int64(math.Abs(x)), 10)
+	var b strings.Builder
+	if x < 0 {
+		b.WriteByte('-')
+	}
+	for i, d := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(d)
+	}
+	return b.String()
+}
+
+// binLabel formats a numeric distribution bucket ("1.593e+08 – 2.861e+08")
+// in the metric's own units; other labels pass through.
+func binLabel(label string, m Metric) string {
+	parts := strings.Split(label, " – ")
+	out := make([]string, len(parts))
+	for i, p := range parts {
+		x, err := strconv.ParseFloat(p, 64)
+		if err != nil || m.Kind != "number" {
+			return label
+		}
+		out[i] = metricValue(Measure{Number: &x}, Metric{Kind: m.Kind, Format: m.Format})
+	}
+	return strings.Join(out, " – ")
+}
+
+// number formats an optional or untyped value for a table cell.
+func number(v any) string {
+	switch n := v.(type) {
+	case *float64:
+		if n == nil {
+			return "—"
+		}
+		return grouped(*n)
+	case float64:
+		return grouped(n)
+	case int64:
+		return grouped(float64(n))
+	case bool:
+		return strconv.FormatBool(n)
+	}
+	return fmt.Sprint(v)
 }

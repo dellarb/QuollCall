@@ -37,6 +37,7 @@ func pointPlot(label, kind string, points []Point) plot {
 		minY = min(minY, point.Value)
 		maxY = max(maxY, point.Value)
 	}
+	maxY = niceCeil(maxY)
 	first, last := points[0].Time, points[len(points)-1].Time
 	p.First = time.UnixMilli(first).UTC().Format("Jan 2")
 	p.Last = time.UnixMilli(last).UTC().Format("Jan 2")
@@ -173,6 +174,20 @@ func compareVersions(a, b string) int {
 		}
 	}
 	return len(pa) - len(pb)
+}
+
+// niceCeil rounds a chart maximum up to 1, 2, 2.5 or 5 times a power of ten.
+func niceCeil(x float64) float64 {
+	if x <= 0 {
+		return x
+	}
+	step := math.Pow(10, math.Floor(math.Log10(x)))
+	for _, m := range []float64{1, 2, 2.5, 5, 10} {
+		if m*step >= x {
+			return m * step
+		}
+	}
+	return x
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }

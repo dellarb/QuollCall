@@ -173,7 +173,7 @@
 {{template "route" (route .Overview.Versions)}}
 </section>
 {{if .Headlines}}<section class="section" aria-labelledby="headline">
-<h2 id="headline">Headline metrics</h2>
+<h2 id="headline">Headline metrics{{with .HeadlineEnvs}} <span class="note">{{join . ", "}}</span>{{end}}</h2>
 <div class="columns">
 {{range .Headlines}}<article>
 <h3><a href="{{$.Base}}/metrics/{{.Metric.Name}}">{{if .Metric.DisplayName}}{{.Metric.DisplayName}}{{else}}{{.Metric.Name}}{{end}}</a></h3>
@@ -195,10 +195,11 @@
 <text x="{{.X}}" y="142" class="p">{{.Percent}}%</text>
 </g>{{end}}
 </svg>
+<ol class="stations">{{range .Stations}}<li><strong>{{.Version}}</strong> <span>{{.Count}}</span> <span class="muted">{{.Percent}}%</span></li>{{end}}</ol>
 </figure>
 {{else}}<p class="empty">No versions reported in this window.</p>{{end}}{{end}}
 
-{{define "status"}}{{if .Blocked}}<span class="stamp bad">Blocked</span>{{else if .Excluded}}<span class="stamp off">Excluded</span>{{else if .LastTelemetry}}<span class="stamp ok">Reporting</span>{{else}}<span class="stamp">Feedback only</span>{{end}}{{end}}
+{{define "status"}}{{if .Blocked}}<span class="stamp bad">Blocked</span>{{else if .Excluded}}<span class="stamp off">Excluded</span>{{else if .LastTelemetry}}Reporting{{else}}<span class="muted">Feedback only</span>{{end}}{{end}}
 
 {{define "installations"}}
 <div class="toolbar">
@@ -241,7 +242,7 @@
 <section class="section"><h2>Reports</h2>
 {{if .History}}<div class="scroll"><table class="dense">
 <thead><tr><th scope="col">Received</th><th scope="col">Version</th><th scope="col">Environment</th><th scope="col">Metrics</th><th scope="col">Errors</th></tr></thead>
-<tbody>{{range .History}}<tr><td class="nowrap">{{stamp .Received}}</td><td>{{.Version}}</td><td>{{.Environment}}</td><td><code class="break">{{json .Metrics}}</code></td><td><code class="break">{{json .Errors}}</code></td></tr>{{end}}</tbody></table></div>
+<tbody>{{range .History}}<tr><td class="nowrap">{{stamp .Received}}</td><td>{{.Version}}</td><td>{{.Environment}}</td><td class="pairs">{{range $k, $v := .Metrics}}<span><code>{{$k}}</code> {{number $v}}</span>{{end}}</td><td class="pairs">{{range $k, $v := .Errors}}{{if $v}}<span><code>{{$k}}</code> {{$v}}</span>{{end}}{{end}}</td></tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">No reports retained.</p>{{end}}
 {{template "pageLinks" .}}</section>{{end}}
 
@@ -251,7 +252,7 @@
 <thead><tr><th scope="col">Metric</th><th scope="col">Type</th><th scope="col">Aggregation</th><th scope="col">Last seen</th><th scope="col">Collection</th></tr></thead>
 <tbody>{{range .Metrics}}<tr {{if not .Enabled}}class="cancelled"{{end}}>
 <td><a class="strong" href="{{$.Base}}/metrics/{{.Name}}">{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Name}}{{end}}</a>{{if .DisplayName}} <code class="muted">{{.Name}}</code>{{end}}</td><td>{{.Kind}}</td>
-<td>{{if .Aggregation}}{{.Aggregation}}{{else}}<span class="muted">Not set</span>{{end}}</td><td>{{stamp .Last}}</td><td>{{if .Enabled}}<span class="stamp ok">On</span>{{else}}<span class="stamp off">Off</span>{{end}}</td></tr>{{end}}</tbody></table></div>
+<td>{{if .Aggregation}}{{.Aggregation}}{{else}}<span class="muted">Not set</span>{{end}}</td><td>{{stamp .Last}}</td><td>{{if .Enabled}}On{{else}}<span class="stamp off">Off</span>{{end}}</td></tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">Number and true/false metrics appear here as reports arrive. Text metrics need an allowed list of values first.</p>{{end}}
 <details class="section disclosure">
 <summary>Allow a text metric</summary>
@@ -265,11 +266,11 @@
 <div class="detail">
 <section>
 <p class="figure">{{value .Metric.Measure .Metric.Metric}}</p>
-<p class="muted">{{.Metric.Measure.Samples}} samples from {{.Metric.Measure.Installations}} installations{{if eq .Metric.Metric.Aggregation "counter_delta"}} · {{.Metric.Measure.Comparable}} intervals · {{.Metric.Measure.Resets}} resets{{end}}</p>
+<p class="muted">{{.Metric.Measure.Samples}} samples from {{.Metric.Measure.Installations}} installations{{if eq .Metric.Metric.Aggregation "counter_delta"}}{{end}}</p>
 {{if .Metric.Distribution}}
 {{template "chart" (histogram "Latest value distribution" .Metric.Distribution)}}
 <table class="dense"><thead><tr><th scope="col">Value</th><th scope="col" class="num">Installations</th></tr></thead><tbody>
-{{range .Metric.Distribution}}<tr><td>{{.Label}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
+{{range .Metric.Distribution}}<tr><td>{{bin .Label $.Metric.Metric}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
 {{else}}{{template "chart" (plot .Metric.Metric.Name .Metric.Metric.Chart .Metric.Trend)}}{{end}}
 </section>
 <form method="post" class="side stack">{{template "csrf" .}}
@@ -297,7 +298,7 @@
 {{if .Metric.History}}<div class="scroll"><table class="dense">
 <thead><tr><th scope="col">Received</th><th scope="col">Installation</th><th scope="col">Version</th><th scope="col">Environment</th><th scope="col" class="num">Value</th></tr></thead>
 <tbody>{{range .Metric.History}}<tr><td>{{stamp .Time}}</td><td><a href="{{$.Base}}/installations/{{.Fingerprint}}"><code>{{short .Fingerprint}}</code></a></td>
-<td>{{.Version}}</td><td>{{.Environment}}</td><td class="num">{{if .Category}}{{.Category}}{{else}}{{.Number}}{{end}}</td></tr>{{end}}</tbody></table></div>
+<td>{{.Version}}</td><td>{{.Environment}}</td><td class="num">{{if .Category}}{{.Category}}{{else}}{{number .Number}}{{end}}</td></tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">No observations in this window.</p>{{end}}{{template "pageLinks" .}}</section>{{end}}
 
 {{define "errors"}}

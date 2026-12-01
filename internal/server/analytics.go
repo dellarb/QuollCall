@@ -3,6 +3,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -300,7 +301,7 @@ func (s *Store) metricReport(ctx context.Context, product string, w Window, envs
 		for _, o := range obs {
 			latest[o.Fingerprint] = o
 		}
-		counts := map[string]int{}
+		counts, lower := map[string]int{}, map[string]float64{}
 		minimum, maximum := math.Inf(1), math.Inf(-1)
 		for _, o := range latest {
 			if o.Number != nil {
@@ -321,13 +322,24 @@ func (s *Store) metricReport(ctx context.Context, product string, w Window, envs
 					bucket := min(9, int((*o.Number-minimum)/width))
 					label = fmt.Sprintf("%.4g – %.4g", minimum+float64(bucket)*width, minimum+float64(bucket+1)*width)
 				}
+				lower[label] = *o.Number
+				if maximum > minimum {
+					width := max((maximum-minimum)/10, math.SmallestNonzeroFloat64)
+					lower[label] = minimum + float64(min(9, int((*o.Number-minimum)/width)))*width
+				}
 			}
 			counts[label]++
 		}
 		for label, count := range counts {
 			report.Distribution = append(report.Distribution, Count{Label: label, Count: count})
 		}
-		slices.SortFunc(report.Distribution, func(a, b Count) int { return strings.Compare(a.Label, b.Label) })
+		// Numeric buckets sort by their lower bound; labels otherwise.
+		slices.SortFunc(report.Distribution, func(a, b Count) int {
+			if m.Kind == "number" {
+				return cmp.Compare(lower[a.Label], lower[b.Label])
+			}
+			return strings.Compare(a.Label, b.Label)
+		})
 	}
 	if page.Limit > 0 && page.Offset < len(obs) {
 		end := len(obs) - page.Offset
