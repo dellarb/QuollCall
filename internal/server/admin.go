@@ -74,7 +74,7 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			origin = scheme + "://" + r.Host
 		}
-		if r.Header.Get("Origin") != origin || len(r.Header.Values("Origin")) != 1 {
+		if !sameOrigin(r, origin) {
 			adminError(w, deny(403, "invalid_origin"), false)
 			return
 		}
@@ -147,6 +147,19 @@ func parseID(s string) (int64, error) {
 		return 0, errInvalid
 	}
 	return id, nil
+}
+
+func sameOrigin(r *http.Request, origin string) bool {
+	origins := r.Header.Values("Origin")
+	if len(origins) != 0 {
+		return len(origins) == 1 && origins[0] == origin
+	}
+	referers := r.Header.Values("Referer")
+	if len(referers) != 1 {
+		return false
+	}
+	referer, err := url.Parse(referers[0])
+	return err == nil && referer.User == nil && referer.Scheme+"://"+referer.Host == origin
 }
 
 func validOrigin(origin string) bool {

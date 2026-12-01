@@ -114,6 +114,34 @@ func TestDashboardManagementAndXSS(t *testing.T) {
 	}
 }
 
+func TestAdminOriginFallback(t *testing.T) {
+	beginParallel(t)
+	s, _ := fixture(t)
+	a := adminFixture(t, s)
+	form := url.Values{"_csrf": {a.csrf}, "name": {"Fallback"}, "slug": {"fallback"}}
+	for _, tc := range []struct {
+		name, origin, referer string
+		want                  int
+	}{
+		{"same origin referer", "", testOrigin + "/", 303},
+		{"cross origin referer", "", "https://evil.example/", 403},
+		{"missing headers", "", "", 403},
+		{"wrong origin with valid referer", "https://evil.example", testOrigin + "/", 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := uiRequest("POST", "/products", form)
+			r.Header.Del("Origin")
+			if tc.origin != "" {
+				r.Header.Set("Origin", tc.origin)
+			}
+			if tc.referer != "" {
+				r.Header.Set("Referer", tc.referer)
+			}
+			status(t, a, r, tc.want, "")
+		})
+	}
+}
+
 func shorten(fp string) string { return fp[:12] }
 
 func TestAdminTokensAndScopes(t *testing.T) {

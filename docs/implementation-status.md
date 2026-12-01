@@ -19,6 +19,10 @@ Status: in progress.
 
 ## Decisions
 
+- **Dashboard form origins:** when a browser omits Origin, accept a single
+  same-origin Referer together with the existing CSRF token. An explicit Origin
+  remains authoritative; proxy deployments must configure the browser origin.
+
 - **Optional collection URL:** `QUOLLCALL_PUBLIC_URL` can be omitted. A supplied
   value is still validated, and the dashboard hides its Collection URL row
   when the setting is empty.
