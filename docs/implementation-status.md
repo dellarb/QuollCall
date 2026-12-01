@@ -137,3 +137,6 @@ Status: in progress.
   tests skipped. Chromium verified desktop and mobile rendering, focus,
   credential errors, the return link and sign-out. The final visual review
   ran inline because the project hook blocked the separate reviewer.
+
+## Product deletion (settings page)
+- Added a "Delete this product" disclosure at the bottom of product settings. The operator must type the exact product name, then press a large red button. `POST /products/{slug}/delete` checks the name and deletes the product and all its data in one transaction. Decision: confirmation matches the display name (as requested), not the slug.

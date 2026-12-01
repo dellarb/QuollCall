@@ -133,6 +133,13 @@
 <div class="actions"><button>Save settings</button></div>
 </form>
 {{template "notifications" .}}
+<details class="group danger-zone"><summary>Delete this product</summary>
+<form method="post" action="{{.Base}}/delete" class="stack">
+{{template "csrf" .}}
+<p>This permanently deletes <strong>{{.Product.Name}}</strong> with all its installations, telemetry, metrics, feedback and destinations. It cannot be undone.</p>
+<label>Type the product name to confirm: <code>{{.Product.Name}}</code> <input name="confirm" autocomplete="off" required></label>
+<div class="actions"><button class="danger big">Permanently delete {{.Product.Name}}</button></div>
+</form></details>
 {{end}}
 
 {{define "environment"}}<label>Environment <select name="environment"><option value="">All</option>

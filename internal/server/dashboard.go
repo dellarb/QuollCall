@@ -279,6 +279,16 @@ func (a *Admin) uiRoutes() {
 		http.Redirect(w, r, "/products/"+p.Slug+"/settings", 303)
 		return nil
 	})
+	product("POST", "/delete", func(w http.ResponseWriter, r *http.Request, p Product) error {
+		if r.PostForm.Get("confirm") != p.Name {
+			return errInvalid
+		}
+		if err := a.store.deleteProduct(r.Context(), p.Slug); err != nil {
+			return err
+		}
+		http.Redirect(w, r, "/", 303)
+		return nil
+	})
 	product("GET", "/installations/{fingerprint}", a.installationPage)
 	product("POST", "/installations/{fingerprint}", a.installationUpdate)
 	product("GET", "/metrics/{metric}", a.metricPage)

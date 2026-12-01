@@ -135,6 +135,25 @@ func (s *Store) deleteInstallation(ctx context.Context, product, fp string) erro
 	return changed(result, err, sql.ErrNoRows)
 }
 
+// deleteProduct removes a product and everything stored for it.
+func (s *Store) deleteProduct(ctx context.Context, slug string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, table := range []string{"notification_deliveries", "destinations", "feedback", "identities", "accepted", "environments", "versions", "metric_defs", "error_defs", "products"} {
+		column := "product"
+		if table == "products" {
+			column = "slug"
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE "+column+"=?", slug); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func validFingerprint(value string) bool {
 	_, err := hex.DecodeString(value)
 	return len(value) == 64 && err == nil && value == strings.ToLower(value)

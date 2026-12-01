@@ -124,6 +124,11 @@ func TestDashboardManagementAndXSS(t *testing.T) {
 	if csv.Code != 200 || !strings.Contains(csv.Body.String(), "'=2+2") || !strings.Contains(csv.Header().Get("Content-Type"), "text/csv") {
 		t.Fatalf("CSV formula not escaped: %d %s", csv.Code, csv.Body)
 	}
+	del := url.Values{"_csrf": {csrf[1]}, "confirm": {"wrong"}}
+	status(t, a, browser.request("POST", "/products/actual-ui/delete", del), 400, "")
+	del.Set("confirm", "Actual UI product")
+	status(t, a, browser.request("POST", "/products/actual-ui/delete", del), 303, "")
+	status(t, a, browser.request("GET", "/products/actual-ui", nil), 404, "")
 }
 
 func TestAdminOriginFallback(t *testing.T) {
