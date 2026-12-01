@@ -172,7 +172,7 @@ func run() error {
 		return err
 	}
 	defer maintenance.Close()
-	if err := admin.UseOperations(maintenance, notifications, env("QUOLLCALL_PUBLIC_URL", "https://telemetry.hgolabs.com")); err != nil {
+	if err := admin.UseOperations(maintenance, notifications, env("QUOLLCALL_PUBLIC_URL", "")); err != nil {
 		return err
 	}
 	private := server.HTTP(env("QUOLLCALL_PRIVATE_ADDR", ":8081"), server.Private(admin))

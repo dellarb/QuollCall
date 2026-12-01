@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	endpoint := flag.String("server", quollcall.DefaultURL, "collector origin")
+	endpoint := flag.String("server", "", "collector origin (required)")
 	product := flag.String("product", "example", "product slug created in the dashboard")
 	dir := flag.String("data", "./data", "application data directory")
 	enabled := flag.Bool("opt-in", false, "enable automatic telemetry for this run")

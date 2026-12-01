@@ -35,8 +35,8 @@ identity or provider work. Changing consent cancels automatic work and in-flight
 HTTP where possible. A request that arrived can still be accepted.
 
 Config optionally sets origin, environment, deployment, interval (24h default),
-platform/uptime exclusions and local proof limits. The default origin is
-`https://telemetry.hgolabs.com`. Local HTTP must be explicitly enabled and is
+platform/uptime exclusions and local proof limits. The origin must be
+configured explicitly. Local HTTP must be explicitly enabled and is
 limited to loopback. The client follows zero redirects. Positive consent starts
 reporting, with a random session ID scoped to the process. App versions are set
 when constructing the client. Startup attempts for the same version are

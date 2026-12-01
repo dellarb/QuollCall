@@ -35,7 +35,7 @@ instead. Set exactly one of the two.
 Set `QUOLLCALL_ADMIN_USER` and `QUOLLCALL_ADMIN_ORIGIN` to the configured
 private origin, without any trailing slash. Leave the loopback value for a
 local-only install. `QUOLLCALL_PUBLIC_URL` is the public collection origin
-shown to operators. Its default is `https://telemetry.hgolabs.com`.
+shown to operators. Set this env var to a valid URL for your deployment.
 Startup rejects missing or invalid admin credentials.
 
 ```sh

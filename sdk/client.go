@@ -21,8 +21,6 @@ import (
 	"github.com/dellarb/quollcall/protocol"
 )
 
-const DefaultURL = "https://telemetry.hgolabs.com"
-
 var (
 	ErrConfig      = errors.New("invalid QuollCall configuration")
 	ErrBusy        = errors.New("too many QuollCall feedback requests")
@@ -78,9 +76,6 @@ type worker struct {
 }
 
 func New(config Config) (*Client, error) {
-	if config.ServerURL == "" {
-		config.ServerURL = DefaultURL
-	}
 	if config.Environment == "" {
 		config.Environment = "self-hosted"
 	}
