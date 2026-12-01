@@ -19,6 +19,11 @@ Status: in progress.
 
 ## Decisions
 
+- **Test reporting:** keep the existing record protocol and exit-code checks.
+  Assertion records name their test so parallel output cannot misattribute
+  them. A load failure gets its own package record and log. A count mismatch
+  makes all reported counts unreliable.
+
 - **Optional admin origin:** when unset, form origin checks are disabled while
   CSRF tokens remain required. The dashboard and startup logs warn about origin
   checks, proxy cookie security and notification links. The simple Compose
@@ -144,3 +149,24 @@ Status: in progress.
 ## Feedback inbox actions
 - Opening new feedback marks it read. Mark unread and Archive return to the inbox; archived messages can be unarchived to read. The status selector is removed, while priority, tags and notes remain editable. The API's GET behavior is unchanged.
 - Docker test and vet checks passed: 32 tests passed, two skipped.
+
+
+## Test runner structure gate
+
+On clean main at `60078a1`, `time scripts/test` took 8.087 s overall
+(7.4 s inside the runner) and reported 32 passes and two existing opt-in
+skips. Baseline per-test times are in
+`dist/test-runs/run-20261202-013542-5/tests.txt`; the matching metadata
+and `dist/test-runs/history.tsv` identify the command and checkout.
+Machine and runtime: 6 CPUs, 20,971,421,696 bytes RAM, 196 GiB volume with
+131 GiB free, Linux 6.12.118 amd64, Docker 29.10.1, Go 1.26.11 in
+`golang:1.26-bookworm` (image ID `ea47ee45f128`).
+
+The offline fixtures cover a clean run, recorded failures, runner death,
+a load failure, a foreign crash frame and a count mismatch. Live probes
+reported the expected assertion and abort lines (16 and 23). The exact
+filter selected only `protocol/TestVectors`. After probe removal, the
+full suite passed 32 tests with two skips in 24.288 s overall
+(`run-20261202-055221-243750964-7Z91tP`; source/cache state differs from
+the initial baseline). The workspace agent instructions already require
+reading `failures.txt` before individual logs or `raw.log`.

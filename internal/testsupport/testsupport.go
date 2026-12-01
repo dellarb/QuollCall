@@ -8,7 +8,7 @@
 //	##QC PKG <pkg>
 //	##QC BEGIN <pkg>/<Test> <file>
 //	##QC TEST PASS|FAIL|SKIP <pkg>/<Test> <ms>
-//	##QC ASSERT <file>:<line>: <msg>
+//	##QC ASSERT <pkg>/<Test> <file>:<line>: <msg>
 //	##QC NOTE <pkg>/<Test> <text>
 //	##QC SUMMARY <pkg> total=N pass=N fail=N skip=N
 package testsupport
@@ -107,10 +107,10 @@ func Note(t testing.TB, format string, args ...any) {
 	emit("NOTE %s/%s %s", pkg, t.Name(), clean(fmt.Sprintf(format, args...)))
 }
 
-func fail_(t testing.TB, msg string) {
+func assertFailure(t testing.TB, msg string) {
 	t.Helper()
 	_, file, line, _ := runtime.Caller(2)
-	emit("ASSERT %s:%d: %s", filepath.Base(file), line, clean(msg))
+	emit("ASSERT %s/%s %s:%d: %s", pkg, t.Name(), filepath.Base(file), line, clean(msg))
 	t.Fatalf("%s", msg)
 }
 
@@ -118,7 +118,7 @@ func fail_(t testing.TB, msg string) {
 func Equal[T any](t testing.TB, got, want T, what string) {
 	t.Helper()
 	if !reflect.DeepEqual(got, want) {
-		fail_(t, fmt.Sprintf("%s: expected %v, got %v", what, want, got))
+		assertFailure(t, fmt.Sprintf("%s: expected %v, got %v", what, want, got))
 	}
 }
 
@@ -126,6 +126,6 @@ func Equal[T any](t testing.TB, got, want T, what string) {
 func True(t testing.TB, ok bool, format string, args ...any) {
 	t.Helper()
 	if !ok {
-		fail_(t, fmt.Sprintf(format, args...))
+		assertFailure(t, fmt.Sprintf(format, args...))
 	}
 }

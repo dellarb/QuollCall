@@ -7,13 +7,16 @@ panic: runtime error: index out of range [3] with length 3
 goroutine 7 [running]:
 github.com/x/protocol.TestTwo(0xc0000)
 	/src/protocol/a_test.go:42 +0x1d
-a_test.go:42: boom
+    different_test.go:99: unrelated trailing frame
+ a_test.go:42: boom
+    different_test.go:100: another trailing frame
 exit status 2
 FAIL	github.com/x/protocol	0.01s
 ##QC PKG sdk
 ##QC BEGIN sdk/TestThree b_test.go
 ##QC TEST PASS sdk/TestThree 1
 ##QC SUMMARY sdk total=1 pass=1 fail=0 skip=0
+##QC TEST CRASH broken -
 # github.com/x/broken [github.com/x/broken.test]
 broken/x_test.go:3:1: undefined: nope
 FAIL	github.com/x/broken [build failed]

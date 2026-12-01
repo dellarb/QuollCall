@@ -45,10 +45,13 @@ case $MODE in
   last) d=$(newest) || die "no runs in $LOGS"; cat "$d/summary.txt"; exit 0 ;;
   full)
     d=${QC_RUN:-$(newest)} || true; [ -n "$d" ] || die "no runs in $LOGS"
-    f=$(awk -F'\t' -v t="$FULL" '$2==t||$2 ~ ("/" t "$"){print $2; exit}' "$d/tests.txt")
+    f=$(awk -F'\t' -v t="$FULL" '$2==t || substr($2,length($2)-length(t))=="/" t{print $2; exit}' "$d/tests.txt")
     [ -n "$f" ] || die "no test '$FULL' in $d/tests.txt"
+    if [ -f "$d/detail/_packages/${f//\//.}.log" ]; then
+      cat "$d/detail/_packages/${f//\//.}.log"; exit $?
+    fi
     pkg=${f%/*}; name=${f##*/}
-    cat "$d/detail/${pkg//\//.}/$name.log"; exit 0 ;;
+    cat "$d/detail/${pkg//\//.}/$name.log"; exit $? ;;
   prune)
     [ -n "$KEEP" ] && [ "$KEEP" -ge 0 ] 2>/dev/null || die "--prune needs --keep N"
     [ -d "$LOGS" ] || exit 0
@@ -58,14 +61,17 @@ esac
 
 # ---- run folder --------------------------------------------------------------
 mkdir -p "$LOGS" || die "cannot create $LOGS"
-RUNID=run-$(date +%Y%m%d-%H%M%S)-$$
-RUN=$LOGS/$RUNID
-mkdir -p "$RUN/detail"
+RUN=$(mktemp -d "$LOGS/run-$(date +%Y%m%d-%H%M%S-%N)-XXXXXX") || die "cannot create run folder"
+RUNID=${RUN##*/}
+mkdir "$RUN/detail" || die "cannot create detail folder"
 RAW=$RUN/raw.log
 PKGS=$RUN/packages.txt
 RUN_RE=""
 [ -n "$FILTER" ] && RUN_RE=$FILTER
-[ -n "$EXACT" ] && RUN_RE="^${EXACT}\$"
+if [ -n "$EXACT" ]; then
+  literal=$(printf "%s" "$EXACT" | sed 's/[][\.^$*+?(){}|\\]/\\&/g; s|/|$/^|g')
+  RUN_RE="^${literal}\$"
+fi
 
 # Sizing (all overridable): workers from CPU count, memory ceiling a fraction of
 # RAM, RAM-backed scratch. Detection is cheap and falls back to safe defaults.
@@ -96,7 +102,8 @@ while read -r ip dir; do
     ( cd "$dir" && go test -c $QC_BUILD_FLAGS -o "$bf" . ) >"$OUT/p$n.build" 2>&1; b=$?
     ( cd "$dir" && go vet . ) >"$OUT/p$n.vet" 2>&1; v=$?
     if [ $b -ne 0 ] || [ $v -ne 0 ]; then
-      { echo "# $ip"; cat "$OUT/p$n.build" "$OUT/p$n.vet" | grep -v "^# "; echo "FAIL	$ip [build failed]"; } >"$OUT/p$n.out"; echo 1 >"$OUT/p$n.rc"
+      rel=${dir#"$(pwd)"/}; [ "$rel" != "$(pwd)" ] || rel=.
+      { printf "##QC TEST CRASH %s -\n" "$rel"; cat "$OUT/p$n.build" "$OUT/p$n.vet"; } >"$OUT/p$n.out"; echo 1 >"$OUT/p$n.rc"
     else
       ( cd "$dir" && "$bf" -test.v=true -test.count=1 -test.parallel="$QC_WORKERS" -test.timeout="${QC_TIMEOUT}s" -test.paniconexit0 ${QC_RUN_RE:+-test.run="$QC_RUN_RE"} ) >"$OUT/p$n.out" 2>&1
       echo $? >"$OUT/p$n.rc"
@@ -154,7 +161,12 @@ function emit_line(s) {
   if (cur != "") { print s >> logf(cur) }
   else if (curpkg != "") { print s >> pkglog(curpkg) }
 }
-function ensure(id,   d) { d=run "/detail/" dname(id); system("mkdir -p \"" d "\"") }
+function mkdir(d,   q) {
+  q=sprintf("%c",39)
+  gsub(q, q "\\\\" q q, d)
+  system("mkdir -p -- " q d q)
+}
+function ensure(id,   d) { d=dname(id); if (!dirs[d]++) mkdir(run "/detail/" d) }
 function record(st, id, ms, src) { printf "%s\t%s\t%s\t%s\n", st, id, ms, src >> (run "/tests.txt"); n[st]++; pn[curpkg]++ }
 function close_open(why,   id, lf) {
   # every bracket without a TEST record is an ERROR (parallel tests can overlap)
@@ -169,30 +181,41 @@ function close_open(why,   id, lf) {
   }
   cur=""
 }
-BEGIN { system("mkdir -p \"" run "/detail/_packages\"") }
+BEGIN { mkdir(run "/detail/_packages") }
 /^##QC / {
   rec=substr($0,6); split(rec, f, " ")
   k=f[1]
   if (k=="PKG") { close_open("next package"); curpkg=f[2]; seen[curpkg]=1; next }
+  if (k=="TEST" && f[2]=="CRASH") {
+    close_open("load failure"); curpkg=f[3]; loadfailed[curpkg]=1; next
+  }
   if (k=="BEGIN") { cur=f[2]; curfile[cur]=f[3]; ensure(cur); began[cur]=1; print "BEGIN " cur > logf(cur); done[cur]=0; srcs[cur]=""; next }
   if (k=="TEST") {
     st=f[2]; id=f[3]; ms=f[4]; done[id]=1
     if (id!=cur) { ensure(id) }
+    if (!(id in began) || reported[id]++) mismatch[curpkg]=1
     record(st, id, ms, (srcs[id]!="" ? srcs[id] : "-"))
-    ntest++
-    if (st=="FAIL") { failed[id]=1; ord[++nf]=id }
+    bystatus[curpkg,st]++
+    if (st=="FAIL") { ord[++nf]=id }
     next
   }
   if (k=="ASSERT") {
-    loc=f[2]; msg=rec; sub(/^ASSERT /, "", msg)
-    if (cur!="") { if (srcs[cur]=="") { x=loc; sub(/:$/,"",x); srcs[cur]=x } ; amsg[cur]=amsg[cur] msg "\n"; print "ASSERT " msg >> logf(cur) }
+    id=cur; msg=rec; sub(/^ASSERT /, "", msg)
+    if ($0 ~ /^##QC ASSERT [^ ]+ [^ ]+:[0-9]+: /) {
+      id=f[2]; sub(/^[^ ]+ /, "", msg)
+    }
+    if (id in began) {
+      loc=msg; sub(/: .*/, "", loc)
+      if (srcs[id]=="") srcs[id]=loc
+      amsg[id]=amsg[id] msg "\n"; print "ASSERT " msg >> logf(id)
+    }
     next
   }
   if (k=="NOTE") { m=rec; sub(/^NOTE [^ ]+ ?/, "", m); id=f[2]; ensure(id); print "NOTE: " m >> logf(id); next }
   if (k=="SUMMARY") {
     close_open("summary"); p=f[2]; sumpkg[p]=1
-    split(rec, g, " "); for (i=3;g[i]!="";i++) { split(g[i], kv, "="); claimed[p] += (kv[1]=="total") ? kv[2] : 0 }
-    claimed_has[p]=1; next
+    for (i=3;f[i]!="";i++) { split(f[i], kv, "="); claimed[p,toupper(kv[1])]=kv[2]+0 }
+    curpkg=""; next
   }
   next
 }
@@ -204,22 +227,31 @@ BEGIN { system("mkdir -p \"" run "/detail/_packages\"") }
 {
   # intervening engine output: belongs to the open test, or to the last failed one
   line=$0
-  tgt = (cur != "") ? cur : last_closed
   if (cur != "") {
     emit_line(line)
     if (match(line, /[A-Za-z0-9_.\/-]+\.go:[0-9]+/)) {
       fr=substr(line, RSTART, RLENGTH); base=fr; sub(/^.*\//,"",base)
-      lastframe[cur]=fr
       bf=base; sub(/:[0-9]+$/,"",bf)
-      if (bf==curfile[cur] && srcs[cur]=="" && line ~ /^[ \t]*[A-Za-z0-9_.\/-]+\.go:[0-9]+:/) { srcs[cur]=base; engsrc[cur]=line }
+      if (bf==curfile[cur]) {
+        if (line !~ / \+0x[0-9a-f]+$/ || stackframe[cur]=="") lastframe[cur]=base
+        if (line ~ / \+0x[0-9a-f]+$/) stackframe[cur]=base
+        if (srcs[cur]=="" && line ~ /^[ \t]*[A-Za-z0-9_.\/-]+\.go:[0-9]+:/) { srcs[cur]=base; engsrc[cur]=line }
+      }
     }
-  } else if (curpkg != "") { emit_line(line) }
+  } else if (curpkg != "") {
+    emit_line(line)
+    if ((curpkg in loadfailed) && loadsrc[curpkg]=="" && match(line, /^[ \t]*[^ :]+\.go:[0-9]+/)) {
+      loadsrc[curpkg]=substr(line,RSTART,RLENGTH)
+      sub(/^[ \t]+/,"",loadsrc[curpkg])
+    }
+  }
 }
 END {
   close_open("end of output")
   for (p in seen) {
     if (!(p in sumpkg)) { printf "CRASH\t%s\t-\t-\n", p >> (run "/tests.txt"); n["CRASH"]++; crashed[p]=1 }
-    else if (pn[p] != claimed[p]) { mismatch[p]=1 }
+    else if (pn[p] != claimed[p,"TOTAL"] || bystatus[p,"PASS"] != claimed[p,"PASS"] ||
+      bystatus[p,"FAIL"] != claimed[p,"FAIL"] || bystatus[p,"SKIP"] != claimed[p,"SKIP"]) mismatch[p]=1
   }
   # failures.txt entries for FAIL tests
   for (i=1;i<=nf;i++) {
@@ -230,9 +262,15 @@ END {
     print "  log: detail/" dname(id) "/" tname(id) ".log" >> (run "/failures.txt")
   }
   for (p in crashed) { print "TEST CRASH " p "  (package started but produced no SUMMARY)" >> (run "/failures.txt"); print "  log: " substr(pkglog(p), length(run)+2) >> (run "/failures.txt") }
-  for (p in mismatch) print "COUNT MISMATCH " p ": SUMMARY says " claimed[p] ", shell counted " pn[p] >> (run "/failures.txt")
-  # packages expected but never started: load/build failure
-  while ((getline q < pkgs) > 0) { if (q!="" && !(q in seen)) { printf "CRASH\t%s\t-\t-\n", q >> (run "/tests.txt"); n["CRASH"]++; print "TEST CRASH " q "  (package never started: build or load failure)" >> (run "/failures.txt"); print "  log: raw.log" >> (run "/failures.txt") } }
+  for (p in mismatch) print "COUNT MISMATCH " p ": SUMMARY says " claimed[p,"TOTAL"] ", shell counted " pn[p] >> (run "/failures.txt")
+  for (p in loadfailed) {
+    src=(loadsrc[p]!="" ? loadsrc[p] : "-")
+    printf "CRASH\t%s\t-\t%s\n", p, src >> (run "/tests.txt"); n["CRASH"]++
+    print "TEST CRASH " p "  [" src "] (build or load failure)" >> (run "/failures.txt")
+    print "  log: " substr(pkglog(p),length(run)+2) >> (run "/failures.txt")
+  }
+  # Packages the engine never reached, e.g. after a timeout.
+  while ((getline q < pkgs) > 0) { if (q!="" && !(q in seen) && !(q in loadfailed)) { printf "CRASH\t%s\t-\t-\n", q >> (run "/tests.txt"); n["CRASH"]++; print "TEST CRASH " q "  (package never started: build or load failure)" >> (run "/failures.txt"); print "  log: raw.log" >> (run "/failures.txt") } }
   printf "C_pass=%d\nC_fail=%d\nC_error=%d\nC_skip=%d\nC_crash=%d\n", n["PASS"], n["FAIL"], n["ERROR"], n["SKIP"], n["CRASH"] > (run "/counts.env")
   for (p in mismatch) print "mismatch" > (run "/mismatch.flag")
 }
@@ -265,6 +303,7 @@ printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$RUNID" "$SHA" "$DIRTY" "
 # L1 summary
 {
   echo "$STATUS  pass=$P fail=$F error=$E skip=$S crash=$C  elapsed=${ELAPSED}s"
+  [ -e "$RUN/mismatch.flag" ] && echo "COUNT MISMATCH: all counts are unreliable"
   [ "$TIMED_OUT" = 1 ] && echo "TIMEOUT after ${TIMEOUT}s: engine was killed"
   [ "$TOTAL" -eq 0 ] && echo "no test records were produced (engine exit $ENGINE_RC); see raw.log"
   if [ -s "$RUN/failures.txt" ]; then
