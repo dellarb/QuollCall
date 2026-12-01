@@ -7,10 +7,11 @@ no added capabilities, and HTTP `/healthz` on the public listener.
 
 ## Install locally
 
-Use the OCI archive from the local build or build the image from source.
+Pull the published image (AMD64 and ARM64), or build it from the source
+checkout:
 
 ```sh
-docker load -i dist/quollcall-1.0.0-rc.1.oci.tar
+docker pull ghcr.io/dellarb/quollcall:1.0.0-rc.1
 # Or from the source checkout:
 docker build -t ghcr.io/dellarb/quollcall:1.0.0-rc.1 .
 ```
@@ -163,7 +164,23 @@ The filenames above assume the example database path. Never back up a running
 WAL database by copying its main file alone. A snapshot can contain data that
 has since been deleted from the active database.
 
-## Build the release archive
+## Published images and releases
+
+The `Release` workflow (`.github/workflows/release.yml`) publishes images to
+`ghcr.io/dellarb/quollcall`. It runs the Go checks first and never runs on
+ordinary commits.
+
+- **UAT build:** run `Release` manually from the Actions tab (Run workflow).
+  Pick the branch, tag or commit to test. It pushes `:uat` and
+  `:sha-<commit>`.
+- **Release:** push a tag such as `v1.0.0-rc.1`. It pushes `:1.0.0-rc.1` and
+  `:sha-<commit>`, then creates a GitHub Release with `docker-compose.yml`,
+  `.env.example` and `SHA256SUMS` attached. Tags containing a hyphen are marked
+  as pre-releases.
+
+Both the release image and the UAT image are multi-arch (AMD64 and ARM64).
+
+To build a local OCI archive instead, use Buildx with OCI export support:
 
 ```sh
 mkdir -p dist
@@ -171,6 +188,3 @@ docker buildx build --platform linux/amd64,linux/arm64 \
   -t ghcr.io/dellarb/quollcall:1.0.0-rc.1 \
   --output type=oci,dest=dist/quollcall-1.0.0-rc.1.oci.tar .
 ```
-
-This build exports locally. It requires a Buildx builder with OCI
-export support. The release tag is also used for local Compose installation.
