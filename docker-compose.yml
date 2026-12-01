@@ -1,0 +1,45 @@
+# Build-from-source single-container deployment, same layout as tiller-router.
+# For the pull-only deployment of a published image, see deploy/docker-compose.yml.
+#
+# Project name pinned explicitly. Without this, Compose derives it from the
+# directory basename ("repo" for this checkout), which collides with any other
+# project in a sibling "repo" directory and lets --remove-orphans tear it down.
+name: quollcall
+
+services:
+  quollcall:
+    container_name: ${QUOLLCALL_CONTAINER_NAME:-quollcall}
+    build:
+      context: .
+    restart: unless-stopped
+    # Optional: copy deploy/.env.example to .env and fill it in. Compose does not
+    # fail when it is absent, so a fresh checkout still builds.
+    env_file:
+      - path: .env
+        required: false
+    user: "${QUOLLCALL_UID:-65532}:${QUOLLCALL_GID:-65532}"
+    stop_grace_period: 25s
+    logging:
+      driver: journald
+      options:
+        tag: quollcall
+    volumes:
+      - ./data:/data
+    # Public ingestion and the private dashboard/admin API both stay on loopback.
+    # Put TLS in front (trusted proxy or tunnel); never publish 8081 publicly.
+    ports:
+      - "127.0.0.1:${QUOLLCALL_PUBLIC_PORT:-8080}:8080"
+      - "127.0.0.1:${QUOLLCALL_PRIVATE_PORT:-8081}:8081"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "/quollcall", "healthcheck"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
