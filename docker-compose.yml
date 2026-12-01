@@ -7,10 +7,35 @@
 name: quollcall
 
 services:
+  init-data:
+    image: alpine:3.22
+    user: "0:0"
+    environment:
+      DATA_UID: "${QUOLLCALL_UID:-65532}"
+      DATA_GID: "${QUOLLCALL_GID:-65532}"
+    volumes:
+      - ./data:/data
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt:
+      - no-new-privileges:true
+    command: >-
+      sh -ec 'for id in "$$DATA_UID" "$$DATA_GID"; do
+        case "$$id" in ""|*[!0-9]*) echo "UID and GID must be numeric" >&2; exit 1;; esac;
+      done;
+      owner=$$(stat -c %u /data);
+      if [ "$$owner" = 0 ]; then
+        entries=$$(ls -A /data);
+        if [ -z "$$entries" ]; then chmod 700 /data; chown "$$DATA_UID:$$DATA_GID" /data; fi;
+      fi'
   quollcall:
     container_name: ${QUOLLCALL_CONTAINER_NAME:-quollcall}
     build:
       context: .
+    depends_on:
+      init-data:
+        condition: service_completed_successfully
     restart: unless-stopped
     # Optional: copy deploy/.env.example to .env and fill it in. Compose does not
     # fail when it is absent, so a fresh checkout still builds.

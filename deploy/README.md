@@ -22,8 +22,12 @@ the source checkout.
 
 ```sh
 install -m 600 .env.example .env
-sudo install -d -o 65532 -g 65532 -m 700 data
 ```
+
+Compose uses a short-lived Alpine container to set up a new, empty root-owned
+`data` directory with mode 700 and the configured UID/GID. Existing non-empty
+directories are not changed; ensure they are writable by the configured UID/GID.
+The first startup also pulls the Alpine image.
 
 Set `QUOLLCALL_ADMIN_PASSWORD` in `.env` to a unique password of 12 or more
 characters, between single quotes. The server hashes it with Argon2id at
@@ -40,7 +44,7 @@ shown to operators. Set this env var to a valid URL for your deployment.
 Startup rejects missing or invalid admin credentials.
 
 ```sh
-docker compose up -d --pull never
+docker compose up -d
 curl --fail http://127.0.0.1:8080/healthz
 docker compose exec -T quollcall /quollcall healthcheck
 ```
@@ -150,7 +154,7 @@ at startup. A downgrade can require restoring the pre-upgrade snapshot.
 **Move.** Stop with `docker compose stop`. Copy the entire deployment directory
 including `.env`, `data`, SQLite side files, and ownership to the new host.
 Load the same image there, set the actual private origin if it changed and run
-`docker compose up -d --pull never`. Confirm the health check, private login,
+`docker compose up -d`. Confirm the health check, private login,
 and representative data/API access.
 
 **Restore.** Stop the service. Keep a cold copy of the current database,

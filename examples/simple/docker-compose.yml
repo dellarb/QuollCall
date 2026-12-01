@@ -1,8 +1,33 @@
 # Minimal QuollCall: one container, one data folder, ports on all interfaces.
 # Setup and run steps are in README.md. For production use deploy/docker-compose.yml.
 services:
+  init-data:
+    image: alpine:3.22
+    user: "0:0"
+    environment:
+      DATA_UID: "65532"
+      DATA_GID: "65532"
+    volumes:
+      - ./data:/data
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt:
+      - no-new-privileges:true
+    command: >-
+      sh -ec 'for id in "$$DATA_UID" "$$DATA_GID"; do
+        case "$$id" in ""|*[!0-9]*) echo "UID and GID must be numeric" >&2; exit 1;; esac;
+      done;
+      owner=$$(stat -c %u /data);
+      if [ "$$owner" = 0 ]; then
+        entries=$$(ls -A /data);
+        if [ -z "$$entries" ]; then chmod 700 /data; chown "$$DATA_UID:$$DATA_GID" /data; fi;
+      fi'
   quollcall:
     image: ghcr.io/dellarb/quollcall:latest
+    depends_on:
+      init-data:
+        condition: service_completed_successfully
     environment:
       QUOLLCALL_ADMIN_USER: operator
       QUOLLCALL_ADMIN_PASSWORD: change-this-password

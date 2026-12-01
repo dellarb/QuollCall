@@ -26,33 +26,61 @@ own password (12 or more characters), and use this example only on a trusted
 network.
 
 ```yaml
+# Minimal QuollCall: one container, one data folder, ports on all interfaces.
+# Setup and run steps are in README.md. For production use deploy/docker-compose.yml.
 services:
+  init-data:
+    image: alpine:3.22
+    user: "0:0"
+    environment:
+      DATA_UID: "65532"
+      DATA_GID: "65532"
+    volumes:
+      - ./data:/data
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt:
+      - no-new-privileges:true
+    command: >-
+      sh -ec 'for id in "$$DATA_UID" "$$DATA_GID"; do
+        case "$$id" in ""|*[!0-9]*) echo "UID and GID must be numeric" >&2; exit 1;; esac;
+      done;
+      owner=$$(stat -c %u /data);
+      if [ "$$owner" = 0 ]; then
+        entries=$$(ls -A /data);
+        if [ -z "$$entries" ]; then chmod 700 /data; chown "$$DATA_UID:$$DATA_GID" /data; fi;
+      fi'
   quollcall:
     image: ghcr.io/dellarb/quollcall:latest
+    depends_on:
+      init-data:
+        condition: service_completed_successfully
     environment:
       QUOLLCALL_ADMIN_USER: operator
       QUOLLCALL_ADMIN_PASSWORD: change-this-password
     ports:
-      - "8080:8080"
-      - "8081:8081"
+      - "8080:8080" # public ingestion
+      - "8081:8081" # private dashboard and admin API
     volumes:
       - ./data:/data
     restart: unless-stopped
 ```
 
 Save this as `examples/simple/docker-compose.yml`. From the source checkout,
-build the image and prepare its data folder:
+build the image:
 
 ```sh
 docker build -t ghcr.io/dellarb/quollcall:latest .
 cd examples/simple
-sudo install -d -o 65532 -g 65532 -m 700 data
 ```
 
-Start the service and check it.
+Compose prepares a new, empty data directory automatically using a short-lived
+Alpine container. Existing non-empty data directories are left unchanged; make
+them writable by UID/GID 65532 if needed. Start the service and check it.
 
 ```sh
-docker compose up -d --pull never
+docker compose up -d
 curl --fail http://127.0.0.1:8080/healthz
 ```
 

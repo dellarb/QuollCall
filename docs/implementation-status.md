@@ -19,6 +19,11 @@ Status: in progress.
 
 ## Decisions
 
+- **Data directory initialization:** Compose runs a short-lived Alpine helper
+  with only the ownership capability to prepare an empty root-owned bind mount.
+  It leaves non-empty directories and their contents untouched. The separate
+  helper keeps this compatible with already-published QuollCall images.
+
 - **Simple Compose example:** the README quick start now uses credentials in
   `examples/simple/docker-compose.yml`, displays the YAML inline and publishes
   ports 8080 and 8081 on all interfaces, as requested. The README warns that
