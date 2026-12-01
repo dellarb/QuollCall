@@ -5,20 +5,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · QuollCall</title>
+<link rel="preload" href="/assets/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
-<header class="mast"><div class="wrap"><a class="brand" href="/">QuollCall<span>.</span></a>
-{{if .Product.Slug}}<a href="{{.Base}}">{{.Product.Name}}</a>{{end}}
-</div></header>
-{{if .Base}}<nav class="wrap tabs" aria-label="Product">
-{{range options "overview" "installations" "metrics" "errors" "feedback" "settings"}}
-<a href="{{$.Base}}/{{.}}" {{if eq $.Page .}}aria-current="page"{{end}}>{{.}}</a>
-{{end}}
-</nav>{{end}}
+<header class="band">
+<div class="wrap bar">
+<a class="brand" href="/">QuollCall</a>
+<nav class="main-nav" aria-label="Main">
+<a href="/" {{if eq .Page "home"}}aria-current="page"{{else if .Base}}aria-current="true"{{end}}>Products</a>
+<a href="/system" {{if eq .Page "system"}}aria-current="page"{{end}}>System</a>
+<a href="/tokens" {{if or (eq .Page "tokens") (eq .Page "secret")}}aria-current="page"{{end}}>API tokens</a>
+</nav>
+</div>
+{{if .Base}}<div class="wrap product-head">
+<h1>{{.Product.Name}}</h1>
+<nav class="tabs" aria-label="{{.Product.Name}}">
+{{range options "overview" "installations" "metrics" "errors" "feedback" "settings"}}<a href="{{$.Base}}/{{.}}" {{if eq $.Section .}}aria-current="{{if eq $.Page .}}page{{else}}true{{end}}"{{end}}>{{.}}</a>{{end}}
+</nav>
+</div>{{end}}
+</header>
 <main id="content" class="wrap">
 {{if eq .Page "home"}}{{template "home" .}}
+{{else if eq .Page "system"}}{{template "system" .}}
+{{else if eq .Page "tokens"}}{{template "tokens" .}}
 {{else if eq .Page "secret"}}{{template "secret" .}}
 {{else if eq .Page "overview"}}{{template "overview" .}}
 {{else if eq .Page "settings"}}{{template "productSettings" .}}
@@ -35,229 +46,322 @@
 
 {{define "csrf"}}<input type="hidden" name="_csrf" value="{{.CSRF}}">{{end}}
 {{define "pageLinks"}}{{if or .Prev .Next}}<nav class="pager" aria-label="Pagination">
-{{if .Prev}}<a href="{{.Prev}}" rel="prev">Previous page</a>{{end}}
-{{if .Next}}<a href="{{.Next}}" rel="next">Next page</a>{{end}}
+{{if .Prev}}<a href="{{.Prev}}" rel="prev">Previous</a>{{end}}
+{{if .Next}}<a href="{{.Next}}" rel="next">Next</a>{{end}}
 </nav>{{end}}{{end}}
 
 {{define "home"}}
-<h1>Products</h1>
-<div class="split">
-<section>
-{{if .Products}}<ul class="products">{{range .Products}}<li><a href="/products/{{.Slug}}">{{.Name}}</a><code>{{.Slug}}</code></li>{{end}}</ul>
-{{else}}<p class="empty">Create a product to accept its first report.</p>{{end}}
-</section>
-<section class="panel"><h2>Create product</h2>
-<form method="post" action="/products" class="fields">
+<h1 class="page-title">Products</h1>
+{{if .Summaries}}<div class="scroll"><table>
+<thead><tr><th scope="col">Product</th><th scope="col">Slug</th><th scope="col" class="num">Reporting, 7 days</th><th scope="col" class="num">Unread feedback</th></tr></thead>
+<tbody>{{range .Summaries}}<tr>
+<td><a class="strong" href="/products/{{.Slug}}">{{.Name}}</a></td><td><code>{{.Slug}}</code></td>
+<td class="num">{{.Reporting7}}</td>
+<td class="num">{{if .Unread}}<a class="due" href="/products/{{.Slug}}/feedback?status=new">{{.Unread}}</a>{{else}}<span class="muted">0</span>{{end}}</td>
+</tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">No products yet. Create one, then point an SDK at its slug.</p>{{end}}
+<section class="section">
+<h2>New product</h2>
+<form method="post" action="/products" class="inline">
 {{template "csrf" .}}<label>Name <input name="name" required maxlength="100"></label>
-<label>Slug <input name="slug" required maxlength="48" pattern="[a-z0-9]([a-z0-9\-]{0,46}[a-z0-9])?" spellcheck="false"></label>
+<label>Slug <input name="slug" required maxlength="48" pattern="[a-z0-9]([a-z0-9\-]{0,46}[a-z0-9])?" spellcheck="false" placeholder="lowercase-and-dashes"></label>
 <button>Create product</button>
-</form></section>
-</div>
-<section id="defaults"><h2>Global defaults</h2>
-<form method="post" action="/settings" class="panel">
-{{template "csrf" .}}{{template "settingFields" .Global}}
-<button>Save defaults</button>
-</form></section>
-{{template "operations" .}}
-<section id="tokens"><h2>API tokens</h2>
-<form method="post" action="/tokens" class="panel fieldrow">
-{{template "csrf" .}}<label>Name <input name="name" required maxlength="100"></label>
-<label>Scope <select name="write"><option value="0">Read-only</option><option value="1">Read/write</option></select></label>
-<label>Expires at 00:00 UTC <input type="date" name="expires"></label><button>Create token</button>
 </form>
-{{if .Tokens}}<div class="scroll"><table><thead><tr><th scope="col">Name</th><th scope="col">Scope</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col">Status</th></tr></thead>
-<tbody>{{range .Tokens}}<tr><td>{{.Name}}</td><td>{{if .Write}}Read/write{{else}}Read-only{{end}}</td><td>{{stamp .Created}}</td><td>{{stamp .LastUsed}}</td><td>{{stamp .Expires}}</td>
-<td>{{if .Revoked}}Revoked {{stamp .Revoked}}{{else}}<form method="post" action="/tokens/{{.ID}}/revoke">{{template "csrf" $}}<button class="quiet">Revoke</button></form>{{end}}</td></tr>{{end}}</tbody></table></div>{{end}}
-</section>{{end}}
+</section>
+{{end}}
+
+{{define "tokens"}}
+<h1 class="page-title">API tokens</h1>
+{{if .Tokens}}<div class="scroll"><table>
+<thead><tr><th scope="col">Name</th><th scope="col">Access</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="vh">Status</span></th></tr></thead>
+<tbody>{{range .Tokens}}<tr {{if .Revoked}}class="cancelled"{{end}}>
+<td class="strong">{{.Name}}</td><td>{{if .Write}}Read and write{{else}}Read only{{end}}</td><td>{{stamp .Created}}</td><td>{{stamp .LastUsed}}</td><td>{{stamp .Expires}}</td>
+<td class="end">{{if .Revoked}}<span class="stamp off">Revoked {{stamp .Revoked}}</span>{{else}}<form method="post" action="/tokens/{{.ID}}/revoke">{{template "csrf" $}}<button class="small danger">Revoke</button></form>{{end}}</td>
+</tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">No tokens. Tokens let scripts read or change products through the admin API.</p>{{end}}
+<section class="section">
+<h2>New token</h2>
+<form method="post" action="/tokens" class="inline">
+{{template "csrf" .}}<label>Name <input name="name" required maxlength="100"></label>
+<label>Access <select name="write"><option value="0">Read only</option><option value="1">Read and write</option></select></label>
+<label>Expires (UTC, optional) <input type="date" name="expires"></label>
+<button>Create token</button>
+</form>
+</section>
+{{end}}
 
 {{define "secret"}}
-<h1>API token</h1><p>Copy this token now. It is shown once.</p><pre class="secret">{{.Secret}}</pre><a href="/#tokens">Back to API tokens</a>
+<h1 class="page-title">New API token</h1>
+<p>Copy it now. It won't be shown again.</p>
+<pre class="secret">{{.Secret}}</pre>
+<p><a class="button" href="/tokens">Done</a></p>
 {{end}}
 
 {{define "settingFields"}}
-<div class="fieldgrid">
-<label>Telemetry ingestion <select name="telemetry"><option value="">Inherit</option><option value="true" {{if eq (yesno .Telemetry) "true"}}selected{{end}}>Enabled</option><option value="false" {{if eq (yesno .Telemetry) "false"}}selected{{end}}>Disabled</option></select></label>
-<label>Feedback ingestion <select name="feedback"><option value="">Inherit</option><option value="true" {{if eq (yesno .Feedback) "true"}}selected{{end}}>Enabled</option><option value="false" {{if eq (yesno .Feedback) "false"}}selected{{end}}>Disabled</option></select></label>
-{{range settings .}}<label>{{.Label}} <input type="number" name="{{.Key}}" min="{{.Min}}" max="{{.Max}}" placeholder="Inherit" value="{{.Value}}"></label>{{end}}
-<label>Headline environments <input name="headline_environments" value="{{join .HeadlineEnvs ", "}}" placeholder="Comma-separated labels"></label>
-<label>Feedback types <input name="feedback_types" value="{{join .FeedbackTypes ", "}}" placeholder="Comma-separated labels"></label>
-</div>{{end}}
+<fieldset class="group"><legend>Collection</legend>
+<div class="grid">
+<label>Telemetry <select name="telemetry"><option value="">{{if .Inherit}}Inherit{{else}}Not set{{end}}</option><option value="true" {{if eq (yesno .S.Telemetry) "true"}}selected{{end}}>On</option><option value="false" {{if eq (yesno .S.Telemetry) "false"}}selected{{end}}>Off</option></select></label>
+<label>Feedback <select name="feedback"><option value="">{{if .Inherit}}Inherit{{else}}Not set{{end}}</option><option value="true" {{if eq (yesno .S.Feedback) "true"}}selected{{end}}>On</option><option value="false" {{if eq (yesno .S.Feedback) "false"}}selected{{end}}>Off</option></select></label>
+{{range settings "limits" .S .D}}{{template "numberField" .}}{{end}}
+</div></fieldset>
+<fieldset class="group"><legend>Retention</legend>
+<div class="grid">{{range settings "retention" .S .D}}{{template "numberField" .}}{{end}}</div>
+</fieldset>
+<fieldset class="group"><legend>Labels</legend>
+<div class="grid wide">
+<label>Headline environments <input name="headline_environments" value="{{join .S.HeadlineEnvs ", "}}" placeholder="{{if .D.HeadlineEnvs}}{{join .D.HeadlineEnvs ", "}}{{else}}All environments{{end}}"></label>
+<label>Feedback types <input name="feedback_types" value="{{join .S.FeedbackTypes ", "}}" placeholder="{{join .D.FeedbackTypes ", "}}"></label>
+</div>
+<p class="hint">Comma-separated.{{if .Inherit}} Blank fields use the system default shown in grey.{{end}}</p>
+</fieldset>
+{{end}}
+{{define "numberField"}}<label>{{.Label}} <span class="unit-input"><input type="number" name="{{.Key}}" min="{{.Min}}" max="{{.Max}}" placeholder="{{.Default}}" value="{{.Value}}"><span class="unit">{{.Unit}}</span></span></label>{{end}}
 
 {{define "productSettings"}}
-<h1>{{.Product.Name}} settings</h1>
-<form method="post" action="{{.Base}}/settings" class="panel">
-{{template "csrf" .}}<label>Product name <input name="name" value="{{.Product.Name}}" required maxlength="100"></label>
-<p class="subtle">Blank fields inherit global defaults.</p>
-{{template "settingFields" .Product.Settings}}<button>Save product</button>
-</form>{{template "notifications" .}}{{end}}
+<form method="post" action="{{.Base}}/settings" class="stack">
+{{template "csrf" .}}
+<fieldset class="group"><legend>Product</legend>
+<div class="grid"><label>Name <input name="name" value="{{.Product.Name}}" required maxlength="100"></label>
+<label>Slug <input value="{{.Product.Slug}}" disabled></label></div>
+</fieldset>
+{{template "settingFields" (pair .Product.Settings .Global true)}}
+<div class="actions"><button>Save settings</button></div>
+</form>
+{{template "notifications" .}}
+{{end}}
 
 {{define "environment"}}<label>Environment <select name="environment"><option value="">All</option>
 {{range .Labels}}<option value="{{.}}" {{if eq . ($.Query.Get "environment")}}selected{{end}}>{{.}}</option>{{end}}
 </select></label>{{end}}
 
-{{define "window"}}<form method="get" class="fieldrow filters">
-<label>From UTC <input type="date" name="from" value="{{.Query.Get "from"}}"></label>
-<label>Until UTC <input type="date" name="to" value="{{.Query.Get "to"}}"></label>
+{{define "window"}}<details class="filter" {{if or (.Query.Get "from") (.Query.Get "to") (.Query.Get "environment") (.Query.Get "version") (.Query.Get "code")}}data-active{{end}}>
+{{$q := .Query}}<summary>{{if or ($q.Get "from") ($q.Get "to")}}{{or ($q.Get "from") "Start"}} to {{or ($q.Get "to") "today"}}{{else}}Last 30 days{{end}} · {{or ($q.Get "environment") "all environments"}}{{with $q.Get "version"}} · version {{.}}{{end}}{{with $q.Get "code"}} · {{.}}{{end}}</summary>
+<form method="get" class="inline">
+<label>From (UTC) <input type="date" name="from" value="{{.Query.Get "from"}}"></label>
+<label>To (UTC) <input type="date" name="to" value="{{.Query.Get "to"}}"></label>
 {{template "environment" .}}
-<label>Version <input name="version" value="{{.Query.Get "version"}}" maxlength="64"></label>
-{{if eq .Page "errors"}}<label>Error code <input name="code" value="{{.Query.Get "code"}}" maxlength="64"></label>{{end}}
-<button class="quiet">Apply filters</button>
-</form>{{end}}
+<label>Version <input name="version" value="{{.Query.Get "version"}}" maxlength="64" size="8"></label>
+{{if eq .Page "errors"}}<label>Code <input name="code" value="{{.Query.Get "code"}}" maxlength="64" size="12"></label>{{end}}
+<button class="quiet">Apply</button><a href="?">Reset</a>
+</form>
+</details>{{end}}
 
 {{define "overview"}}
-<h1>{{.Product.Name}}</h1>
-{{template "window" .}}
-<dl class="stats">
-<div><dt>Reporting · 7 days</dt><dd>{{.Overview.Reporting7}}</dd></div>
-<div><dt>Reporting · 30 days</dt><dd>{{.Overview.Reporting30}}</dd></div>
-<div><dt>Newly reporting</dt><dd>{{.Overview.NewlyReporting}}</dd></div>
-<div><dt>No longer reporting</dt><dd>{{.Overview.NoLongerReporting}}</dd></div>
-<div><dt><a href="{{.Base}}/feedback?status=new">Unread feedback</a></dt><dd>{{.Overview.UnreadFeedback}}</dd></div>
+<div class="toolbar">{{template "window" .}}</div>
+<div class="lead">
+<section aria-labelledby="reporting">
+<h2 id="reporting">Reporting installations</h2>
+<dl class="figures">
+<div><dt>Last 7 days</dt><dd>{{.Overview.Reporting7}}</dd></div>
+<div><dt>Last 30 days</dt><dd>{{.Overview.Reporting30}}</dd></div>
+<div><dt>New</dt><dd>{{.Overview.NewlyReporting}}</dd></div>
 </dl>
-<div class="split">
-<section><h2>Reporting trend</h2>{{template "chart" (plot "Rolling 7-day reporting installations" "line" .Overview.Trend)}}</section>
-<section><h2>Version adoption</h2>
-{{if .Overview.Versions}}<div class="scroll"><table><thead><tr><th scope="col">Version</th><th scope="col">Reporting installations</th></tr></thead>
-<tbody>{{range .Overview.Versions}}<tr><td><code>{{.Label}}</code></td><td>{{.Count}}</td></tr>{{end}}</tbody></table></div>
-{{else}}<p class="empty">No matching telemetry.</p>{{end}}</section>
+{{if .Overview.Trend}}{{template "chart" (plot "Reporting installations, rolling 7 days" "line" .Overview.Trend)}}
+{{else}}<p class="empty">No reports in this window. Installations appear once an SDK reports with the slug <code>{{.Product.Slug}}</code>.</p>{{end}}
+</section>
+<section class="needs" aria-labelledby="needs">
+<h2 id="needs">Needs you</h2>
+<ul class="board">
+<li {{if .Overview.UnreadFeedback}}class="due"{{end}}><a href="{{.Base}}/feedback?status=new"><span class="n">{{.Overview.UnreadFeedback}}</span><span>Unread feedback</span></a></li>
+<li {{if .Errors}}class="due"{{end}}><a href="{{.Base}}/errors?{{.Query.Encode}}"><span class="n">{{observed .Errors}}</span><span>Errors{{if .Errors}} <small>{{len .Errors}} {{if eq (len .Errors) 1}}code{{else}}codes{{end}}</small>{{end}}</span></a></li>
+<li {{if .Overview.NoLongerReporting}}class="due"{{end}}><a href="{{.Base}}/installations"><span class="n">{{.Overview.NoLongerReporting}}</span><span>Stopped reporting</span></a></li>
+</ul>
+</section>
 </div>
-{{if .Headlines}}<section><h2>Headline metrics</h2><div class="split">
-{{range .Headlines}}<article class="panel"><h3><a href="{{$.Base}}/metrics/{{.Metric.Name}}">{{if .Metric.DisplayName}}{{.Metric.DisplayName}}{{else}}{{.Metric.Name}}{{end}}</a></h3>
-<p class="measure">{{value .Measure .Metric}}</p>
+<section class="section" aria-labelledby="versions">
+<h2 id="versions">Versions</h2>
+{{template "route" (route .Overview.Versions)}}
+</section>
+{{if .Headlines}}<section class="section" aria-labelledby="headline">
+<h2 id="headline">Headline metrics</h2>
+<div class="columns">
+{{range .Headlines}}<article>
+<h3><a href="{{$.Base}}/metrics/{{.Metric.Name}}">{{if .Metric.DisplayName}}{{.Metric.DisplayName}}{{else}}{{.Metric.Name}}{{end}}</a></h3>
+<p class="figure">{{value .Measure .Metric}}</p>
 {{if .Distribution}}{{template "chart" (histogram "Latest value distribution" .Distribution)}}{{else}}{{template "chart" (plot .Metric.Name .Metric.Chart .Trend)}}{{end}}
 </article>{{end}}
-</div></section>{{end}}
+</div>
+</section>{{end}}
 {{end}}
 
+{{define "route"}}{{if .Stations}}<figure class="route">
+<svg viewBox="0 0 1000 150" role="img" aria-labelledby="route-title">
+<title id="route-title">Reporting installations by version, oldest to newest</title>
+<line x1="{{(index .Stations 0).X}}" y1="72" x2="{{.End}}" y2="72" class="track"/>
+{{range .Stations}}<g class="station{{if .Latest}} latest{{end}}{{if .Collapsed}} older{{end}}">
+<circle cx="{{.X}}" cy="72" r="{{.R}}"/>
+<text x="{{.X}}" y="34" class="v">{{.Version}}</text>
+<text x="{{.X}}" y="122" class="c">{{.Count}}</text>
+<text x="{{.X}}" y="142" class="p">{{.Percent}}%</text>
+</g>{{end}}
+</svg>
+</figure>
+{{else}}<p class="empty">No versions reported in this window.</p>{{end}}{{end}}
+
+{{define "status"}}{{if .Blocked}}<span class="stamp bad">Blocked</span>{{else if .Excluded}}<span class="stamp off">Excluded</span>{{else if .LastTelemetry}}<span class="stamp ok">Reporting</span>{{else}}<span class="stamp">Feedback only</span>{{end}}{{end}}
+
 {{define "installations"}}
-<div class="heading"><h1>Installations</h1><a href="{{.Base}}/export/installations?{{.Query.Encode}}">Export page as CSV</a></div>
-<form class="fieldrow filters" method="get">{{template "environment" .}}<button class="quiet">Filter installations</button></form>
-{{if .Installations}}<div class="scroll"><table><thead><tr><th scope="col">Fingerprint</th><th scope="col">Version</th><th scope="col">Environment</th><th scope="col">Last telemetry</th><th scope="col">Status</th></tr></thead>
-<tbody>{{range .Installations}}<tr><td><a href="{{$.Base}}/installations/{{.Fingerprint}}"><code>{{short .Fingerprint}}</code></a></td><td>{{.Version}}</td><td>{{.Environment}}</td><td>{{stamp .LastTelemetry}}</td>
-<td>{{if .Blocked}}Blocked{{else if .Excluded}}Excluded{{else if .LastTelemetry}}Reporting identity{{else}}Feedback only{{end}}</td></tr>{{end}}</tbody></table></div>
-{{else}}<p class="empty">No matching installations.</p>{{end}}
+<div class="toolbar">
+<form class="inline" method="get">{{template "environment" .}}<button class="quiet">Filter</button></form>
+<a class="export" href="{{.Base}}/export/installations?{{.Query.Encode}}">Export CSV</a>
+</div>
+{{if .Installations}}<div class="scroll"><table>
+<thead><tr><th scope="col">Installation</th><th scope="col">Version</th><th scope="col">Environment</th><th scope="col">Last report</th><th scope="col">Status</th></tr></thead>
+<tbody>{{range .Installations}}<tr {{if or .Blocked .Excluded}}class="cancelled"{{end}}>
+<td><a href="{{$.Base}}/installations/{{.Fingerprint}}"><code>{{short .Fingerprint}}</code></a></td><td>{{.Version}}</td><td>{{.Environment}}</td><td>{{stamp .LastTelemetry}}</td>
+<td>{{template "status" .}}</td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">No installations match.</p>{{end}}
 {{template "pageLinks" .}}{{end}}
 
 {{define "installation"}}
-<h1>Installation</h1><p><code class="break">{{.Installation.Fingerprint}}</code></p>
 {{with .Installation}}
-<dl class="details">
-<div><dt>First contact</dt><dd>{{stamp .FirstContact}}</dd></div><div><dt>Last contact</dt><dd>{{stamp .LastContact}}</dd></div>
-<div><dt>First telemetry</dt><dd>{{stamp .FirstTelemetry}}</dd></div><div><dt>Last telemetry</dt><dd>{{stamp .LastTelemetry}}</dd></div>
-<div><dt>Last feedback</dt><dd>{{stamp .LastFeedback}}</dd></div><div><dt>Version</dt><dd>{{.Version}}</dd></div>
-<div><dt>Platform</dt><dd>{{.Platform}}</dd></div><div><dt>Deployment</dt><dd>{{.Deployment}}</dd></div>
-<div><dt>Environment</dt><dd>{{.Environment}}</dd></div>
-<div><dt>Consent level / policy</dt><dd>{{if .ConsentLevel}}{{.ConsentLevel}} / {{.ConsentVersion}}{{else}}—{{end}}</dd></div>
+<div class="title-row"><h2 class="page-title">Installation <code>{{short .Fingerprint}}</code></h2>{{template "status" .}}</div>
+<div class="detail">
+<dl class="facts">
+<div><dt>Version</dt><dd>{{or .Version "—"}}</dd></div>
+<div><dt>Environment</dt><dd>{{or .Environment "—"}}</dd></div>
+<div><dt>Platform</dt><dd>{{or .Platform "—"}}</dd></div>
+<div><dt>Deployment</dt><dd>{{or .Deployment "—"}}</dd></div>
+<div><dt>First report</dt><dd>{{stamp .FirstTelemetry}}</dd></div>
+<div><dt>Last report</dt><dd>{{stamp .LastTelemetry}}</dd></div>
+<div><dt>First contact</dt><dd>{{stamp .FirstContact}}</dd></div>
+<div><dt>Last contact</dt><dd>{{stamp .LastContact}}</dd></div>
+<div><dt>Last feedback</dt><dd>{{if .LastFeedback}}<a href="{{$.Base}}/feedback?fingerprint={{.Fingerprint}}">{{stamp .LastFeedback}}</a>{{else}}—{{end}}</dd></div>
+<div><dt>Consent</dt><dd>{{if .ConsentLevel}}Level {{.ConsentLevel}}, policy {{.ConsentVersion}}{{else}}—{{end}}</dd></div>
+<div class="full"><dt>Fingerprint</dt><dd><code class="break">{{.Fingerprint}}</code></dd></div>
 </dl>
-<p><a href="{{$.Base}}/feedback?fingerprint={{.Fingerprint}}">Associated feedback</a></p>
-<form method="post" class="panel fields">
-{{template "csrf" $}}<label class="check"><input type="checkbox" name="blocked" value="1" {{if .Blocked}}checked{{end}}> Block submissions</label>
-<label class="check"><input type="checkbox" name="excluded" value="1" {{if .Excluded}}checked{{end}}> Exclude from analytics</label>
-<label>Internal note <textarea name="note" maxlength="1000" rows="3">{{.Note}}</textarea></label>
-<div class="actions"><button name="op" value="save">Save installation</button><button class="danger" name="op" value="delete">Delete installation and telemetry</button></div>
-</form>{{end}}
-<section><h2>Telemetry snapshots</h2>
-{{if .History}}<div class="scroll"><table><thead><tr><th scope="col">Received</th><th scope="col">Version</th><th scope="col">Environment</th><th scope="col">Metrics</th><th scope="col">Errors</th></tr></thead>
-<tbody>{{range .History}}<tr><td>{{stamp .Received}}</td><td>{{.Version}}</td><td>{{.Environment}}</td><td><code class="break">{{json .Metrics}}</code></td><td><code class="break">{{json .Errors}}</code></td></tr>{{end}}</tbody></table></div>
-{{else}}<p class="empty">No retained telemetry snapshots.</p>{{end}}
+<form method="post" class="side stack">
+{{template "csrf" $}}
+<label class="check"><input type="checkbox" name="blocked" value="1" {{if .Blocked}}checked{{end}}> Block new submissions</label>
+<label class="check"><input type="checkbox" name="excluded" value="1" {{if .Excluded}}checked{{end}}> Exclude from charts and counts</label>
+<label>Note <textarea name="note" maxlength="1000" rows="3">{{.Note}}</textarea></label>
+<div class="actions"><button name="op" value="save">Save</button><button class="danger" name="op" value="delete">Delete with its telemetry</button></div>
+</form>
+</div>{{end}}
+<section class="section"><h2>Reports</h2>
+{{if .History}}<div class="scroll"><table class="dense">
+<thead><tr><th scope="col">Received</th><th scope="col">Version</th><th scope="col">Environment</th><th scope="col">Metrics</th><th scope="col">Errors</th></tr></thead>
+<tbody>{{range .History}}<tr><td class="nowrap">{{stamp .Received}}</td><td>{{.Version}}</td><td>{{.Environment}}</td><td><code class="break">{{json .Metrics}}</code></td><td><code class="break">{{json .Errors}}</code></td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">No reports retained.</p>{{end}}
 {{template "pageLinks" .}}</section>{{end}}
 
 {{define "metrics"}}
-<div class="heading"><h1>Metrics</h1><a href="{{.Base}}/export/metrics">Export catalogue as CSV</a></div>
-{{if .Metrics}}<div class="scroll"><table><thead><tr><th scope="col">Metric</th><th scope="col">Type</th><th scope="col">Aggregation</th><th scope="col">Last observed</th><th scope="col">Collection</th></tr></thead>
-<tbody>{{range .Metrics}}<tr><td><a href="{{$.Base}}/metrics/{{.Name}}">{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Name}}{{end}}</a></td><td>{{.Kind}}</td>
-<td>{{if .Aggregation}}{{.Aggregation}}{{else}}—{{end}}</td><td>{{stamp .Last}}</td><td>{{if .Enabled}}Enabled{{else}}Disabled{{end}}</td></tr>{{end}}</tbody></table></div>
-{{else}}<p class="empty">Numeric and boolean metrics appear as reports arrive.</p>{{end}}
-<section class="panel"><h2>Allow a categorical metric</h2>
-<form method="post" action="{{.Base}}/metrics/_allowlist" class="fieldrow">{{template "csrf" .}}
+<div class="toolbar"><span></span><a class="export" href="{{.Base}}/export/metrics">Export CSV</a></div>
+{{if .Metrics}}<div class="scroll"><table>
+<thead><tr><th scope="col">Metric</th><th scope="col">Type</th><th scope="col">Aggregation</th><th scope="col">Last seen</th><th scope="col">Collection</th></tr></thead>
+<tbody>{{range .Metrics}}<tr {{if not .Enabled}}class="cancelled"{{end}}>
+<td><a class="strong" href="{{$.Base}}/metrics/{{.Name}}">{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Name}}{{end}}</a>{{if .DisplayName}} <code class="muted">{{.Name}}</code>{{end}}</td><td>{{.Kind}}</td>
+<td>{{if .Aggregation}}{{.Aggregation}}{{else}}<span class="muted">Not set</span>{{end}}</td><td>{{stamp .Last}}</td><td>{{if .Enabled}}<span class="stamp ok">On</span>{{else}}<span class="stamp off">Off</span>{{end}}</td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">Number and true/false metrics appear here as reports arrive. Text metrics need an allowed list of values first.</p>{{end}}
+<details class="section disclosure">
+<summary>Allow a text metric</summary>
+<form method="post" action="{{.Base}}/metrics/_allowlist" class="inline">{{template "csrf" .}}
 <label>Metric name <input name="name" required maxlength="64"></label>
-<label>Allowed values <input name="categories" required placeholder="Comma-separated labels"></label><button>Add metric</button>
-</form></section>{{end}}
+<label>Allowed values <input name="categories" required placeholder="a, b, c"></label><button>Add metric</button>
+</form></details>{{end}}
 
 {{define "metric"}}
-<h1>{{if .Metric.Metric.DisplayName}}{{.Metric.Metric.DisplayName}}{{else}}{{.Metric.Metric.Name}}{{end}}</h1>
-{{template "window" .}}
-<div class="split"><section><h2>Selected window</h2>
-<p class="measure">{{value .Metric.Measure .Metric.Metric}}</p>
-<p>{{.Metric.Measure.Samples}} samples · {{.Metric.Measure.Installations}} installations</p>
-{{if eq .Metric.Metric.Aggregation "counter_delta"}}<p>{{.Metric.Measure.Comparable}} comparable intervals · {{.Metric.Measure.Resets}} resets</p>{{end}}
+<div class="title-row"><h2 class="page-title">{{if .Metric.Metric.DisplayName}}{{.Metric.Metric.DisplayName}}{{else}}{{.Metric.Metric.Name}}{{end}}</h2>{{template "window" .}}</div>
+<div class="detail">
+<section>
+<p class="figure">{{value .Metric.Measure .Metric.Metric}}</p>
+<p class="muted">{{.Metric.Measure.Samples}} samples from {{.Metric.Measure.Installations}} installations{{if eq .Metric.Metric.Aggregation "counter_delta"}} · {{.Metric.Measure.Comparable}} intervals · {{.Metric.Measure.Resets}} resets{{end}}</p>
 {{if .Metric.Distribution}}
 {{template "chart" (histogram "Latest value distribution" .Metric.Distribution)}}
-<table><thead><tr><th scope="col">Value</th><th scope="col">Installations</th></tr></thead><tbody>
-{{range .Metric.Distribution}}<tr><td>{{.Label}}</td><td>{{.Count}}</td></tr>{{end}}</tbody></table>
+<table class="dense"><thead><tr><th scope="col">Value</th><th scope="col" class="num">Installations</th></tr></thead><tbody>
+{{range .Metric.Distribution}}<tr><td>{{.Label}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
 {{else}}{{template "chart" (plot .Metric.Metric.Name .Metric.Metric.Chart .Metric.Trend)}}{{end}}
 </section>
-<section class="panel"><h2>Metric settings</h2>
-<form method="post" class="fields">{{template "csrf" .}}
+<form method="post" class="side stack">{{template "csrf" .}}
 {{with .Metric.Metric}}
 <input type="hidden" name="kind" value="{{.Kind}}">
-<label>Display name <input name="display_name" maxlength="100" value="{{.DisplayName}}"></label>
+<label>Display name <input name="display_name" maxlength="100" value="{{.DisplayName}}" placeholder="{{.Name}}"></label>
 <label>Aggregation <select name="aggregation">
-<option value="">Unconfigured</option>
+<option value="">Not set</option>
 {{range options "latest" "sum" "average" "counter_delta" "percentage"}}
 {{if or (eq . "latest") (and (eq $.Metric.Metric.Kind "number") (ne . "percentage")) (and (eq $.Metric.Metric.Kind "boolean") (eq . "percentage"))}}
 <option {{if eq . $.Metric.Metric.Aggregation}}selected{{end}}>{{.}}</option>{{end}}{{end}}
 </select></label>
-<label>Number format <select name="format">{{range options "number" "percentage" "duration" "bytes"}}<option {{if eq . $.Metric.Metric.Format}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+<div class="pair">
+<label>Format <select name="format">{{range options "number" "percentage" "duration" "bytes"}}<option {{if eq . $.Metric.Metric.Format}}selected{{end}}>{{.}}</option>{{end}}</select></label>
 <label>Chart <select name="chart">{{range options "line" "bar" "distribution"}}<option {{if eq . $.Metric.Metric.Chart}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+</div>
 {{if eq .Kind "category"}}<label>Allowed values <input name="categories" value="{{join .Categories ", "}}"></label>{{end}}
-<label class="check"><input type="checkbox" name="enabled" value="1" {{if .Enabled}}checked{{end}}> Collect this metric</label>
+<label class="check"><input type="checkbox" name="enabled" value="1" {{if .Enabled}}checked{{end}}> Collect</label>
 <label class="check"><input type="checkbox" name="headline" value="1" {{if .Headline}}checked{{end}}> Show on overview</label>
-{{if eq .Kind "number"}}<label class="check"><input type="checkbox" name="persistent" value="1" {{if .Persistent}}checked{{end}}> Counter survives process restarts</label>{{end}}
-<button>Save metric</button>{{end}}
-</form></section></div>
-<section><h2>Metric observations</h2>
-{{if .Metric.History}}<div class="scroll"><table><thead><tr><th scope="col">Received</th><th scope="col">Installation</th><th scope="col">Version</th><th scope="col">Environment</th><th scope="col">Value</th></tr></thead>
+{{if eq .Kind "number"}}<label class="check"><input type="checkbox" name="persistent" value="1" {{if .Persistent}}checked{{end}}> Counter survives restarts</label>{{end}}
+<div class="actions"><button>Save</button></div>{{end}}
+</form>
+</div>
+<section class="section"><h2>Observations</h2>
+{{if .Metric.History}}<div class="scroll"><table class="dense">
+<thead><tr><th scope="col">Received</th><th scope="col">Installation</th><th scope="col">Version</th><th scope="col">Environment</th><th scope="col" class="num">Value</th></tr></thead>
 <tbody>{{range .Metric.History}}<tr><td>{{stamp .Time}}</td><td><a href="{{$.Base}}/installations/{{.Fingerprint}}"><code>{{short .Fingerprint}}</code></a></td>
-<td>{{.Version}}</td><td>{{.Environment}}</td><td>{{if .Category}}{{.Category}}{{else}}{{.Number}}{{end}}</td></tr>{{end}}</tbody></table></div>
-{{else}}<p class="empty">No matching observations.</p>{{end}}{{template "pageLinks" .}}</section>{{end}}
+<td>{{.Version}}</td><td>{{.Environment}}</td><td class="num">{{if .Category}}{{.Category}}{{else}}{{.Number}}{{end}}</td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">No observations in this window.</p>{{end}}{{template "pageLinks" .}}</section>{{end}}
 
 {{define "errors"}}
-<h1>Error counters</h1>{{template "window" .}}
-{{if .Errors}}<div class="scroll"><table><thead><tr><th scope="col">Code</th><th scope="col">Observed increments</th><th scope="col">Affected installations</th><th scope="col">First seen</th><th scope="col">Last seen</th><th scope="col">Version breakdown</th></tr></thead>
-<tbody>{{range .Errors}}<tr><td><a href="?code={{.Code}}"><code>{{.Code}}</code></a></td><td>{{.Observed}}</td><td>{{.Affected}}</td>
-<td>{{stamp .First}}</td><td>{{stamp .Last}}</td><td>{{range $v,$n:=.Versions}}<div><code>{{$v}}</code> · {{$n}}</div>{{end}}</td></tr>{{end}}</tbody></table></div>
-{{range .Errors}}{{if and (eq (len $.Errors) 1) .Trend}}<section><h2>Observed increments · {{.Code}}</h2>{{template "chart" (plot .Code "bar" .Trend)}}</section>{{end}}{{end}}
-{{else}}<p class="empty">No matching error observations.</p>{{end}}
+<div class="toolbar">{{template "window" .}}</div>
+{{if .Errors}}<div class="scroll"><table>
+<thead><tr><th scope="col">Code</th><th scope="col" class="num">Increments</th><th scope="col" class="num">Installations</th><th scope="col">First seen</th><th scope="col">Last seen</th><th scope="col">By version</th></tr></thead>
+<tbody>{{range .Errors}}<tr><td><a href="?code={{.Code}}"><code>{{.Code}}</code></a></td><td class="num strong">{{.Observed}}</td><td class="num">{{.Affected}}</td>
+<td>{{stamp .First}}</td><td>{{stamp .Last}}</td><td class="versions">{{range $v,$n:=.Versions}}<span><code>{{$v}}</code> {{$n}}</span>{{end}}</td></tr>{{end}}</tbody></table></div>
+{{range .Errors}}{{if and (eq (len $.Errors) 1) .Trend}}<section class="section"><h2>{{.Code}} over time</h2>{{template "chart" (plot .Code "bar" .Trend)}}</section>{{end}}{{end}}
+{{else}}<p class="empty">No errors reported in this window.</p>{{end}}
 {{end}}
 
 {{define "feedback"}}
-<div class="heading"><h1>Feedback</h1><a href="{{.Base}}/export/feedback?{{.Query.Encode}}">Export page as CSV</a></div>
-<form method="get" class="fieldrow filters">
+<div class="toolbar">
+<nav class="segments" aria-label="Status">
+<a href="{{.Base}}/feedback" {{if not (.Query.Get "status")}}aria-current="page"{{end}}>All</a>
+{{range options "new" "read" "archived"}}<a href="{{$.Base}}/feedback?status={{.}}" {{if eq . ($.Query.Get "status")}}aria-current="page"{{end}}>{{.}}</a>{{end}}
+</nav>
+<details class="filter" {{if or (.Query.Get "type") (.Query.Get "priority")}}data-active{{end}}>
+<summary>{{or (.Query.Get "type") "Any type"}} · {{or (.Query.Get "priority") "any priority"}}</summary>
+<form method="get" class="inline">
 {{if .Query.Get "fingerprint"}}<input type="hidden" name="fingerprint" value="{{.Query.Get "fingerprint"}}">{{end}}
-<label>Type <input name="type" value="{{.Query.Get "type"}}" maxlength="32"></label>
-<label>Status <select name="status"><option value="">All</option>{{range options "new" "read" "archived"}}<option {{if eq . ($.Query.Get "status")}}selected{{end}}>{{.}}</option>{{end}}</select></label>
-<label>Priority <select name="priority"><option value="">All</option>{{range options "low" "normal" "high"}}<option {{if eq . ($.Query.Get "priority")}}selected{{end}}>{{.}}</option>{{end}}</select></label>
-<button class="quiet">Filter feedback</button></form>
-{{if .Feedback}}<div class="scroll"><table><thead><tr><th scope="col">Subject</th><th scope="col">Type</th><th scope="col">Received</th><th scope="col">Status</th><th scope="col">Priority</th></tr></thead>
-<tbody>{{range .Feedback}}<tr><td><a href="{{$.Base}}/feedback/{{.ID}}">{{if .Subject}}{{.Subject}}{{else}}Feedback #{{.ID}}{{end}}</a></td><td>{{.Type}}</td>
-<td>{{stamp .Received}}</td><td>{{.Status}}</td><td>{{.Priority}}</td></tr>{{end}}</tbody></table></div>
-{{else}}<p class="empty">No matching feedback.</p>{{end}}{{template "pageLinks" .}}{{end}}
+{{if .Query.Get "status"}}<input type="hidden" name="status" value="{{.Query.Get "status"}}">{{end}}
+<label>Type <input name="type" value="{{.Query.Get "type"}}" maxlength="32" size="10"></label>
+<label>Priority <select name="priority"><option value="">Any</option>{{range options "low" "normal" "high"}}<option {{if eq . ($.Query.Get "priority")}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+<button class="quiet">Apply</button><a href="?">Reset</a>
+</form></details>
+<a class="export" href="{{.Base}}/export/feedback?{{.Query.Encode}}">Export CSV</a>
+</div>
+{{if .Query.Get "fingerprint"}}<p class="muted">From installation <a href="{{.Base}}/installations/{{.Query.Get "fingerprint"}}"><code>{{short (.Query.Get "fingerprint")}}</code></a> · <a href="{{.Base}}/feedback">Show all</a></p>{{end}}
+{{if .Feedback}}<div class="scroll"><table class="inbox">
+<thead><tr><th scope="col">Subject</th><th scope="col">Type</th><th scope="col">Priority</th><th scope="col">Received</th></tr></thead>
+<tbody>{{range .Feedback}}<tr class="{{.Status}}">
+<td><a href="{{$.Base}}/feedback/{{.ID}}">{{if .Subject}}{{.Subject}}{{else}}Feedback #{{.ID}}{{end}}</a>{{if eq .Status "new"}} <span class="stamp due">New</span>{{else if eq .Status "archived"}} <span class="stamp off">Archived</span>{{end}}</td>
+<td>{{.Type}}</td><td>{{if eq .Priority "high"}}<span class="stamp bad">High</span>{{else}}{{.Priority}}{{end}}</td><td class="nowrap">{{stamp .Received}}</td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">No feedback here.</p>{{end}}{{template "pageLinks" .}}{{end}}
 
 {{define "message"}}
-<h1>{{if .Message.Subject}}{{.Message.Subject}}{{else}}Feedback #{{.Message.ID}}{{end}}</h1>
 {{with .Message}}
-<p class="subtle">{{.Type}} · {{stamp .Received}} · Version {{.Version}}</p>
+<div class="title-row"><h2 class="page-title">{{if .Subject}}{{.Subject}}{{else}}Feedback #{{.ID}}{{end}}</h2>{{if eq .Status "new"}}<span class="stamp due">New</span>{{else if eq .Status "archived"}}<span class="stamp off">Archived</span>{{end}}</div>
+<p class="meta">{{.Type}} · {{stamp .Received}} · version {{or .Version "—"}} · <a href="{{$.Base}}/installations/{{.Fingerprint}}">installation <code>{{short .Fingerprint}}</code></a></p>
+<div class="detail">
+<section>
 <p class="message">{{.Message}}</p>
-{{if .ReplyEmail}}<p>Reply to <a href="mailto:{{.ReplyEmail}}">{{.ReplyEmail}}</a></p>{{end}}
-{{if .Metadata}}<dl class="details">{{range $key,$label:=.Metadata}}<div><dt>{{$key}}</dt><dd>{{$label}}</dd></div>{{end}}</dl>{{end}}
-<p><a href="{{$.Base}}/installations/{{.Fingerprint}}">Installation <code>{{short .Fingerprint}}</code></a></p>
-<form method="post" class="panel fields">{{template "csrf" $}}
-<div class="fieldrow"><label>Status <select name="status">{{range options "new" "read" "archived"}}<option {{if eq . $.Message.Status}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+{{if .ReplyEmail}}<p><a class="button quiet" href="mailto:{{.ReplyEmail}}">Reply to {{.ReplyEmail}}</a></p>{{end}}
+{{if .Metadata}}<dl class="facts">{{range $key,$label:=.Metadata}}<div><dt>{{$key}}</dt><dd>{{$label}}</dd></div>{{end}}</dl>{{end}}
+</section>
+<form method="post" class="side stack">{{template "csrf" $}}
+<div class="pair"><label>Status <select name="status">{{range options "new" "read" "archived"}}<option {{if eq . $.Message.Status}}selected{{end}}>{{.}}</option>{{end}}</select></label>
 <label>Priority <select name="priority">{{range options "low" "normal" "high"}}<option {{if eq . $.Message.Priority}}selected{{end}}>{{.}}</option>{{end}}</select></label></div>
-<label>Tags <input name="tags" value="{{join .Tags ", "}}" placeholder="Comma-separated labels"></label>
-<label>Internal notes <textarea name="notes" maxlength="2000" rows="4">{{.Notes}}</textarea></label>
-<div class="actions"><button name="op" value="save">Save feedback</button><button class="danger" name="op" value="delete">Delete feedback</button></div>
-</form>{{end}}
-<section><h2>Notification delivery</h2>{{template "deliveries" .Deliveries}}</section>{{end}}
+<label>Tags <input name="tags" value="{{join .Tags ", "}}" placeholder="Comma-separated"></label>
+<label>Notes <textarea name="notes" maxlength="2000" rows="4">{{.Notes}}</textarea></label>
+<div class="actions"><button name="op" value="save">Save</button><button class="danger" name="op" value="delete">Delete</button></div>
+</form>
+</div>{{end}}
+<section class="section"><h2>Alerts sent</h2>{{template "deliveries" .Deliveries}}</section>{{end}}
 
-{{define "chart"}}{{if .Marks}}
-<figure class="chart">
-<svg viewBox="0 0 440 156" role="img" aria-label="{{.Label}}">
-<line x1="37" y1="18" x2="418" y2="18" class="grid"/><line x1="37" y1="122" x2="418" y2="122" class="grid"/>
-<text x="4" y="22">{{.Maximum}}</text><text x="4" y="127">{{.Minimum}}</text>
-<text x="37" y="146">{{.First}}</text><text x="403" y="146" text-anchor="end">{{.Last}}</text>
-{{if .Path}}<polyline points="{{.Path}}" class="line"/>{{end}}
-{{range .Marks}}{{if .Width}}<rect x="{{.X}}" y="{{.Y}}" width="{{.Width}}" height="{{.Height}}" class="mark"><title>{{.Label}}</title></rect>
-{{else}}<circle cx="{{.X}}" cy="{{.Y}}" r="3" class="mark"><title>{{.Label}}</title></circle>{{end}}{{end}}
-</svg></figure>{{end}}{{end}}
+{{define "chart"}}{{if .Marks}}<figure class="chart">
+<div class="axis-y" aria-hidden="true"><span>{{.Maximum}}</span><span>{{.Minimum}}</span></div>
+<svg viewBox="0 0 400 120" preserveAspectRatio="none" role="img" aria-label="{{.Label}}">
+<line x1="0" y1="6" x2="400" y2="6" class="grid" vector-effect="non-scaling-stroke"/>
+<line x1="0" y1="116" x2="400" y2="116" class="base" vector-effect="non-scaling-stroke"/>
+{{if .Line}}<polygon points="{{.Area}}" class="area"/><polyline points="{{.Path}}" class="stroke" vector-effect="non-scaling-stroke"/>{{end}}
+{{range .Marks}}<rect x="{{.X}}" y="{{.Y}}" width="{{.Width}}" height="{{.Height}}" class="{{if $.Line}}hit{{else}}bar{{end}}"><title>{{.Label}}</title></rect>
+{{end}}</svg>
+<div class="axis-x" aria-hidden="true"><span>{{.First}}</span><span>{{.Last}}</span></div>
+</figure>{{end}}{{end}}

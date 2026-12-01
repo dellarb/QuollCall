@@ -96,8 +96,8 @@ func TestDashboardManagementAndXSS(t *testing.T) {
 	status(t, a, uiRequest("POST", "/products/actual-ui/metrics/requests", dist), 303, "")
 	fp := eFingerprint(t, key)
 	for path, content := range map[string]string{
-		"": "Headline metrics", "/installations": shorten(fp), "/installations/" + fp: "Telemetry snapshots",
-		"/metrics": "requests", "/metrics/requests": "Metric observations", "/errors": "timeouts",
+		"": "Headline metrics", "/installations": shorten(fp), "/installations/" + fp: "Reports",
+		"/metrics": "requests", "/metrics/requests": "Observations", "/errors": "timeouts",
 		"/feedback": "=2&#43;2", "/feedback/1": "&lt;script&gt;alert(1)&lt;/script&gt;",
 	} {
 		w := call(a, uiRequest("GET", "/products/actual-ui"+path, nil))
@@ -149,8 +149,9 @@ func TestAdminTokensAndScopes(t *testing.T) {
 	status(t, a, bearerRequest("GET", "/products/api", reader, ""), 200, "Updated")
 	status(t, a, bearerRequest("GET", "/products/api/overview", reader, ""), 200, "reporting_7d")
 	status(t, a, bearerRequest("POST", "/tokens", writer, `{"name":"forbidden"}`), 404, "")
-	status(t, a, uiRequest("GET", "/", nil), 200, "writer")
-	if secretPattern.MatchString(call(a, uiRequest("GET", "/", nil)).Body.String()) {
+	status(t, a, uiRequest("GET", "/tokens", nil), 200, "writer")
+	status(t, a, uiRequest("GET", "/system", nil), 200, "Back up now")
+	if secretPattern.MatchString(call(a, uiRequest("GET", "/tokens", nil)).Body.String()) {
 		t.Fatal("dashboard exposed token again")
 	}
 	status(t, a, uiRequest("POST", "/tokens/"+writerID+"/revoke", url.Values{"_csrf": {a.csrf}}), 303, "")

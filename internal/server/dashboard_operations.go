@@ -29,7 +29,7 @@ func (a *Admin) backupSettingsUpdate(w http.ResponseWriter, r *http.Request) err
 	if err := a.store.saveBackupSettings(r.Context(), BackupSettings{IntervalHours: interval, Keep: keep}); err != nil {
 		return err
 	}
-	http.Redirect(w, r, "/#operations", 303)
+	http.Redirect(w, r, "/system#backups", 303)
 	return nil
 }
 

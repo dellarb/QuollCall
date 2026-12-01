@@ -25,7 +25,8 @@ var dashboard = template.Must(template.New("dashboard").Funcs(template.FuncMap{
 	"stamp": stamp, "short": func(s string) string { return s[:min(len(s), 12)] },
 	"json": jsonText, "join": strings.Join, "value": metricValue,
 	"options":  func(values ...string) []string { return values },
-	"settings": settingFields, "subscribed": subscribed, "newDestination": newDestination, "yesno": func(v *bool) string {
+	"settings": settingGroup, "bytes": humanBytes, "route": versionRoute, "share": share, "observed": observed, "pair": func(s, d Settings, inherit bool) settingsPair { return settingsPair{s, d, inherit} },
+	"subscribed": subscribed, "newDestination": newDestination, "yesno": func(v *bool) string {
 		if v == nil {
 			return ""
 		}
@@ -57,7 +58,42 @@ type dashboardView struct {
 	Ops                                        Operations
 	Destinations                               []Destination
 	Deliveries                                 []Delivery
+	Summaries                                  []productSummary
+	Section                                    string
 }
+
+// productSummary is one row of the products table.
+type productSummary struct {
+	Product
+	Reporting7, Unread int
+}
+
+// settingsPair feeds the settings form: values, the defaults they fall back to,
+// and whether a blank value inherits (product) or is simply unset (system).
+type settingsPair struct {
+	S, D    Settings
+	Inherit bool
+}
+
+// observed totals the error increments in a report.
+func observed(errors []ErrorSummary) int64 {
+	var n int64
+	for _, e := range errors {
+		n += e.Observed
+	}
+	return n
+}
+
+// share returns part as a percentage of whole, clamped to 0–100.
+func share(part, whole int64) float64 {
+	if whole <= 0 {
+		return 0
+	}
+	return min(100, max(0, 100*float64(part)/float64(whole)))
+}
+
+// sections maps detail pages to the product tab they belong under.
+var sections = map[string]string{"installation": "installations", "metric": "metrics", "message": "feedback"}
 
 func (a *Admin) html(w http.ResponseWriter, v dashboardView) error {
 	v.CSRF, v.PublicURL = a.csrf, a.publicURL
@@ -66,6 +102,10 @@ func (a *Admin) html(w http.ResponseWriter, v dashboardView) error {
 	}
 	if v.Query == nil {
 		v.Query = url.Values{}
+	}
+	v.Section = v.Page
+	if s, ok := sections[v.Page]; ok {
+		v.Section = s
 	}
 	var b bytes.Buffer
 	if err := dashboard.ExecuteTemplate(&b, "layout", v); err != nil {
@@ -93,16 +133,41 @@ func (a *Admin) uiRoutes() {
 		w.Write(css)
 		return nil
 	})
+	register("GET /assets/archivo.woff2", func(w http.ResponseWriter, r *http.Request) error {
+		font, err := assets.ReadFile("web/archivo.woff2")
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Content-Type", "font/woff2")
+		w.Write(font)
+		return nil
+	})
 	register("GET /{$}", func(w http.ResponseWriter, r *http.Request) error {
-		products, err := a.store.products(r.Context())
+		ctx := r.Context()
+		products, err := a.store.products(ctx)
 		if err != nil {
 			return err
 		}
+		window, err := parseWindow(url.Values{}, a.store.now())
+		if err != nil {
+			return err
+		}
+		summaries := make([]productSummary, 0, len(products))
+		for _, p := range products {
+			settings, err := effective(ctx, a.store.db, p.Settings)
+			if err != nil {
+				return err
+			}
+			o, err := a.store.overview(ctx, p.Slug, window, settings)
+			if err != nil {
+				return err
+			}
+			summaries = append(summaries, productSummary{Product: p, Reporting7: o.Reporting7, Unread: o.UnreadFeedback})
+		}
+		return a.html(w, dashboardView{Page: "home", Title: "Products", Summaries: summaries})
+	})
+	register("GET /system", func(w http.ResponseWriter, r *http.Request) error {
 		settings, err := a.store.defaults(r.Context())
-		if err != nil {
-			return err
-		}
-		tokens, err := a.store.tokens(r.Context())
 		if err != nil {
 			return err
 		}
@@ -113,7 +178,14 @@ func (a *Admin) uiRoutes() {
 		if a.notifier != nil {
 			ops.DroppedAlerts = a.notifier.dropped.Load()
 		}
-		return a.html(w, dashboardView{Page: "home", Title: "Products", Products: products, Global: settings, Tokens: tokens, Ops: ops})
+		return a.html(w, dashboardView{Page: "system", Title: "System", Global: settings, Ops: ops})
+	})
+	register("GET /tokens", func(w http.ResponseWriter, r *http.Request) error {
+		tokens, err := a.store.tokens(r.Context())
+		if err != nil {
+			return err
+		}
+		return a.html(w, dashboardView{Page: "tokens", Title: "API tokens", Tokens: tokens})
 	})
 	register("POST /products", func(w http.ResponseWriter, r *http.Request) error {
 		p := Product{Slug: strings.TrimSpace(r.PostForm.Get("slug")), Name: strings.TrimSpace(r.PostForm.Get("name"))}
@@ -131,7 +203,7 @@ func (a *Admin) uiRoutes() {
 		if err = a.store.saveDefaults(r.Context(), s); err != nil {
 			return err
 		}
-		http.Redirect(w, r, "/#defaults", 303)
+		http.Redirect(w, r, "/system#defaults", 303)
 		return nil
 	})
 	register("POST /backups/settings", a.backupSettingsUpdate)
@@ -140,7 +212,7 @@ func (a *Admin) uiRoutes() {
 			return deny(503, "unavailable")
 		}
 		a.maintenance.requestBackup()
-		http.Redirect(w, r, "/#operations", 303)
+		http.Redirect(w, r, "/system#backups", 303)
 		return nil
 	})
 	register("POST /tokens", func(w http.ResponseWriter, r *http.Request) error {
@@ -165,7 +237,7 @@ func (a *Admin) uiRoutes() {
 		if err := a.store.revokeToken(r.Context(), r.PathValue("id")); err != nil {
 			return err
 		}
-		http.Redirect(w, r, "/#tokens", 303)
+		http.Redirect(w, r, "/tokens", 303)
 		return nil
 	})
 
@@ -232,6 +304,10 @@ func (a *Admin) productPage(w http.ResponseWriter, r *http.Request, p Product) e
 		if err != nil {
 			return err
 		}
+		view.Errors, err = a.store.errorsReport(ctx, p.Slug, view.Window, "")
+		if err != nil {
+			return err
+		}
 		metrics, err := a.store.metrics(ctx, p.Slug)
 		if err != nil {
 			return err
@@ -246,6 +322,10 @@ func (a *Admin) productPage(w http.ResponseWriter, r *http.Request, p Product) e
 			}
 		}
 	case "settings":
+		view.Global, err = a.store.defaults(ctx)
+		if err != nil {
+			return err
+		}
 		view.Destinations, err = a.store.destinations(ctx, p.Slug)
 		if err != nil {
 			return err
@@ -436,22 +516,22 @@ func pageLinks(r *http.Request, p Page, n int) (prev, next string) {
 }
 
 type settingsField struct {
-	Key, Label, Value string
-	Min, Max          int
+	Key, Label, Value, Default, Group, Unit string
+	Min, Max                                int
 }
 
 func settingFields(s Settings) []settingsField {
 	values := []*int{s.Proof, s.TelemetryRate, s.FeedbackRate, s.NewIPRate, s.FeedbackIPRate, s.TelemetryDays, s.IdentityDays, s.FeedbackDays, s.InactiveDays}
 	fields := []settingsField{
-		{Key: "proof", Label: "New identity proof bits", Min: 0, Max: 26},
-		{Key: "telemetry_rate", Label: "Reports per identity / hour", Min: 1, Max: 60},
-		{Key: "feedback_rate", Label: "Feedback per identity / hour", Min: 1, Max: 60},
-		{Key: "registration_ip_rate", Label: "New identities per IP / hour", Min: 1, Max: 60},
-		{Key: "feedback_ip_rate", Label: "Feedback per IP / hour", Min: 1, Max: 60},
-		{Key: "telemetry_days", Label: "Telemetry retention days", Min: 1, Max: 730},
-		{Key: "identity_days", Label: "Identity retention days", Min: 1, Max: 730},
-		{Key: "feedback_days", Label: "Feedback retention days", Min: 1, Max: 730},
-		{Key: "inactive_days", Label: "Inactive after days", Min: 1, Max: 365},
+		{Key: "proof", Label: "Proof of work", Unit: "bits", Group: "limits", Min: 0, Max: 26},
+		{Key: "telemetry_rate", Label: "Reports per installation", Unit: "/ hour", Group: "limits", Min: 1, Max: 60},
+		{Key: "feedback_rate", Label: "Feedback per installation", Unit: "/ hour", Group: "limits", Min: 1, Max: 60},
+		{Key: "registration_ip_rate", Label: "New installations per IP", Unit: "/ hour", Group: "limits", Min: 1, Max: 60},
+		{Key: "feedback_ip_rate", Label: "Feedback per IP", Unit: "/ hour", Group: "limits", Min: 1, Max: 60},
+		{Key: "telemetry_days", Label: "Keep telemetry", Unit: "days", Group: "retention", Min: 1, Max: 730},
+		{Key: "identity_days", Label: "Keep installations", Unit: "days", Group: "retention", Min: 1, Max: 730},
+		{Key: "feedback_days", Label: "Keep feedback", Unit: "days", Group: "retention", Min: 1, Max: 730},
+		{Key: "inactive_days", Label: "Stopped reporting after", Unit: "days", Group: "retention", Min: 1, Max: 365},
 	}
 	for i, v := range values {
 		if v != nil {
@@ -459,6 +539,20 @@ func settingFields(s Settings) []settingsField {
 		}
 	}
 	return fields
+}
+
+// settingGroup returns one group of fields, each showing the inherited default
+// as its placeholder.
+func settingGroup(group string, s, defaults Settings) []settingsField {
+	var out []settingsField
+	inherited := settingFields(defaults)
+	for i, f := range settingFields(s) {
+		if f.Group == group {
+			f.Default = inherited[i].Value
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 func labelsFrom(raw string) []string {
