@@ -86,11 +86,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
-          sha256sum deploy/docker-compose.yml deploy/.env.example > SHA256SUMS
+          # GitHub strips leading dots from asset names, so stage them under plain names.
+          mkdir dist
+          cp deploy/docker-compose.yml dist/docker-compose.yml
+          cp deploy/.env.example dist/env.example
+          (cd dist && sha256sum docker-compose.yml env.example > SHA256SUMS)
           if [ "${TAG#*-}" != "$TAG" ]; then
             gh release create "$TAG" --verify-tag --generate-notes --prerelease \
-              deploy/docker-compose.yml deploy/.env.example SHA256SUMS
+              dist/docker-compose.yml dist/env.example dist/SHA256SUMS
           else
             gh release create "$TAG" --verify-tag --generate-notes \
-              deploy/docker-compose.yml deploy/.env.example SHA256SUMS
+              dist/docker-compose.yml dist/env.example dist/SHA256SUMS
           fi

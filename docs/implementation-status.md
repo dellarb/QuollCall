@@ -25,9 +25,14 @@ Status: in progress.
   the deploy docs.
 - **No `latest` tag:** UAT uses `:uat`, and releases use their explicit
   version. This avoids a moving tag that could hide which build is running.
-- **Release assets:** `deploy/docker-compose.yml`, `deploy/.env.example` and
-  `SHA256SUMS`. The OCI archive is not attached yet, because the workflow
-  pushes straight to GHCR.
+- **Release assets:** `docker-compose.yml`, `env.example` and `SHA256SUMS`.
+  GitHub strips the leading dot from `.env.example`, so the workflow stages
+  it as `env.example`. The OCI archive is not attached yet, because the
+  workflow pushes straight to GHCR.
+- **v1.0.0-rc.1 correction:** the first release attached `default.env.example`
+  with a checksum line for `.env.example`, so verification would have failed.
+  I replaced the assets with the corrected names and checksums, without moving
+  the tag.
 - **Permissions:** the workflow default is `contents: read`. Only the publish
   job gets `packages: write` and `contents: write`. No secrets beyond the
   built-in `GITHUB_TOKEN`.

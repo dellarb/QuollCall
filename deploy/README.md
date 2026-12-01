@@ -175,7 +175,7 @@ ordinary commits.
   `:sha-<commit>`.
 - **Release:** push a tag such as `v1.0.0-rc.1`. It pushes `:1.0.0-rc.1` and
   `:sha-<commit>`, then creates a GitHub Release with `docker-compose.yml`,
-  `.env.example` and `SHA256SUMS` attached. Tags containing a hyphen are marked
+  `env.example` (the `deploy/.env.example` file) and `SHA256SUMS` attached. Tags containing a hyphen are marked
   as pre-releases.
 
 Both the release image and the UAT image are multi-arch (AMD64 and ARM64).
