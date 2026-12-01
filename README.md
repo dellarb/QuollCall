@@ -99,5 +99,5 @@ and dashboard are licensed AGPL-3.0-only. See [LICENSE](LICENSE) and the per-pac
 license files.
 
 The release candidate uses a provisional proof difficulty. See
-[measurements and Pi 4 procedure](docs/benchmark.md) and
-[implementation status](docs/implementation-status.md).
+[measurements and Pi 4 procedure](../docs/benchmark.md) and
+[implementation status](../docs/implementation-status.md).
