@@ -28,7 +28,7 @@ network.
 ```yaml
 services:
   quollcall:
-    image: ghcr.io/dellarb/quollcall:1.0.0-rc.1
+    image: ghcr.io/dellarb/quollcall:latest
     environment:
       QUOLLCALL_ADMIN_USER: operator
       QUOLLCALL_ADMIN_PASSWORD: change-this-password
@@ -44,7 +44,7 @@ Save this as `examples/simple/docker-compose.yml`. From the source checkout,
 build the image and prepare its data folder:
 
 ```sh
-docker build -t ghcr.io/dellarb/quollcall:1.0.0-rc.1 .
+docker build -t ghcr.io/dellarb/quollcall:latest .
 cd examples/simple
 sudo install -d -o 65532 -g 65532 -m 700 data
 ```

@@ -2,7 +2,7 @@
 # Setup and run steps are in README.md. For production use deploy/docker-compose.yml.
 services:
   quollcall:
-    image: ghcr.io/dellarb/quollcall:1.0.0-rc.1
+    image: ghcr.io/dellarb/quollcall:latest
     environment:
       QUOLLCALL_ADMIN_USER: operator
       QUOLLCALL_ADMIN_PASSWORD: change-this-password
