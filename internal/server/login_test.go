@@ -88,7 +88,10 @@ func TestOperatorSignIn(t *testing.T) {
 	if w.Code != 303 || w.Header().Get("Location") != "/login" || responseCookie(t, w, sessionCookie).MaxAge != -1 {
 		t.Fatalf("sign-out: %d %v", w.Code, w.Header())
 	}
-	status(t, a, browser.request("POST", "/products", url.Values{"_csrf": {browser.csrf}}), 401, "sign in required")
+	w = call(a, browser.request("POST", "/products", url.Values{"_csrf": {browser.csrf}}))
+	if w.Code != 303 || w.Header().Get("Location") != "/login?next=%2F" {
+		t.Fatalf("expired form submission: %d %v", w.Code, w.Header())
+	}
 	status(t, a, browser.request("GET", target, nil), 303, "")
 
 	expired := operatorBrowser{cookie: &http.Cookie{Name: sessionCookie, Value: a.sessions.start(time.Now().Add(-sessionTTL))}}

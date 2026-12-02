@@ -72,12 +72,11 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id := cookieValue(r, sessionCookie)
 	csrf := a.sessions.csrf(id)
 	if csrf == "" {
+		target := "/"
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			target := loginTarget(r.URL.RequestURI())
-			http.Redirect(w, r, "/login?"+url.Values{"next": {target}}.Encode(), http.StatusSeeOther)
-			return
+			target = loginTarget(r.URL.RequestURI())
 		}
-		adminError(w, deny(http.StatusUnauthorized, "sign_in_required"), false)
+		http.Redirect(w, r, "/login?"+url.Values{"next": {target}}.Encode(), http.StatusSeeOther)
 		return
 	}
 	if r.Method == http.MethodPost {
