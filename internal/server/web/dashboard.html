@@ -249,7 +249,12 @@
 <label class="check"><input type="checkbox" name="blocked" value="1" {{if .Blocked}}checked{{end}}> Block new submissions</label>
 <label class="check"><input type="checkbox" name="excluded" value="1" {{if .Excluded}}checked{{end}}> Exclude from charts and counts</label>
 <label>Note <textarea name="note" maxlength="1000" rows="3">{{.Note}}</textarea></label>
-<div class="actions"><button name="op" value="save">Save</button><button class="danger" name="op" value="delete">Delete with its telemetry</button></div>
+<div class="actions"><button name="op" value="save">Save</button>
+<details class="confirm-delete"><summary class="button danger">Delete</summary>
+<div class="pop" role="alertdialog" aria-label="Confirm delete">
+<p>Are you sure? Delete installation <code>{{short .Fingerprint}}</code>, name <strong>{{or .Name "—"}}</strong>, notes <strong>{{or .Note "—"}}</strong>? Its telemetry is permanently removed.</p>
+<button class="danger big" name="op" value="delete">Delete</button>
+</div></details></div>
 </form>
 </div>{{end}}
 <section class="section"><h2>Reports</h2>
