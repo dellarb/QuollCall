@@ -87,15 +87,16 @@ type Installation struct {
 	ConsentVersion *int   `json:"consent_version"`
 	Blocked        bool   `json:"blocked"`
 	Excluded       bool   `json:"excluded"`
+	Name           string `json:"name"`
 	Note           string `json:"note"`
 }
 
-const installFields = "fingerprint,first_contact,last_contact,first_telemetry,last_telemetry,last_feedback,version,environment,platform,deployment,consent_level,consent_version,blocked,excluded,note"
+const installFields = "fingerprint,first_contact,last_contact,first_telemetry,last_telemetry,last_feedback,version,environment,platform,deployment,consent_level,consent_version,blocked,excluded,name,note"
 
 func scanInstall(row scanner) (Installation, error) {
 	var x Installation
 	err := row.Scan(&x.Fingerprint, &x.FirstContact, &x.LastContact, &x.FirstTelemetry, &x.LastTelemetry, &x.LastFeedback,
-		&x.Version, &x.Environment, &x.Platform, &x.Deployment, &x.ConsentLevel, &x.ConsentVersion, &x.Blocked, &x.Excluded, &x.Note)
+		&x.Version, &x.Environment, &x.Platform, &x.Deployment, &x.ConsentLevel, &x.ConsentVersion, &x.Blocked, &x.Excluded, &x.Name, &x.Note)
 	return x, err
 }
 
@@ -116,6 +117,7 @@ func (s *Store) installation(ctx context.Context, product, fp string) (Installat
 type InstallationEdit struct {
 	Blocked  *bool   `json:"blocked,omitempty"`
 	Excluded *bool   `json:"excluded,omitempty"`
+	Name     *string `json:"name,omitempty"`
 	Note     *string `json:"note,omitempty"`
 }
 
@@ -123,8 +125,11 @@ func (s *Store) editInstallation(ctx context.Context, product, fp string, edit I
 	if edit.Note != nil && !protocol.CleanText(*edit.Note, 1000, true) {
 		return errInvalid
 	}
+	if edit.Name != nil && !protocol.CleanText(*edit.Name, 100, false) {
+		return errInvalid
+	}
 	result, err := s.db.ExecContext(ctx, `UPDATE identities SET blocked=coalesce(?,blocked),excluded=coalesce(?,excluded),
-		note=coalesce(?,note) WHERE product=? AND fingerprint=?`, edit.Blocked, edit.Excluded, edit.Note, product, fp)
+		name=coalesce(?,name),note=coalesce(?,note) WHERE product=? AND fingerprint=?`, edit.Blocked, edit.Excluded, edit.Name, edit.Note, product, fp)
 	return changed(result, err, sql.ErrNoRows)
 }
 

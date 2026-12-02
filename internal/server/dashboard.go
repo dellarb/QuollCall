@@ -436,7 +436,7 @@ func (a *Admin) installationUpdate(w http.ResponseWriter, r *http.Request, p Pro
 		http.Redirect(w, r, "/products/"+p.Slug+"/installations", 303)
 		return nil
 	case "save":
-		edit := InstallationEdit{Blocked: ptr(r.PostForm.Get("blocked") == "1"), Excluded: ptr(r.PostForm.Get("excluded") == "1"), Note: ptr(r.PostForm.Get("note"))}
+		edit := InstallationEdit{Blocked: ptr(r.PostForm.Get("blocked") == "1"), Excluded: ptr(r.PostForm.Get("excluded") == "1"), Name: ptr(r.PostForm.Get("name")), Note: ptr(r.PostForm.Get("note"))}
 		if err := a.store.editInstallation(ctx, p.Slug, fp, edit); err != nil {
 			return err
 		}
@@ -647,9 +647,9 @@ func (a *Admin) export(w http.ResponseWriter, r *http.Request, p Product) error 
 		if err != nil {
 			return err
 		}
-		header = []string{"fingerprint", "version", "environment", "platform", "first_telemetry_utc", "last_telemetry_utc", "blocked", "excluded"}
+		header = []string{"fingerprint", "name", "version", "environment", "platform", "first_telemetry_utc", "last_telemetry_utc", "blocked", "excluded"}
 		for _, x := range items {
-			rows = append(rows, []string{x.Fingerprint, x.Version, x.Environment, x.Platform, stamp(x.FirstTelemetry), stamp(x.LastTelemetry), strconv.FormatBool(x.Blocked), strconv.FormatBool(x.Excluded)})
+			rows = append(rows, []string{x.Fingerprint, x.Name, x.Version, x.Environment, x.Platform, stamp(x.FirstTelemetry), stamp(x.LastTelemetry), strconv.FormatBool(x.Blocked), strconv.FormatBool(x.Excluded)})
 		}
 	case "feedback":
 		filter, err := feedbackFilter(r.URL.Query())

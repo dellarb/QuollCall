@@ -219,9 +219,9 @@
 <a class="export" href="{{.Base}}/export/installations?{{.Query.Encode}}">Export CSV</a>
 </div>
 {{if .Installations}}<div class="scroll"><table>
-<thead><tr><th scope="col">Installation</th><th scope="col">Version</th><th scope="col">Environment</th><th scope="col">Last report</th><th scope="col">Status</th></tr></thead>
+<thead><tr><th scope="col">Installation</th><th scope="col">Name</th><th scope="col">Version</th><th scope="col">Environment</th><th scope="col">Last report</th><th scope="col">Status</th></tr></thead>
 <tbody>{{range .Installations}}<tr {{if or .Blocked .Excluded}}class="cancelled"{{end}}>
-<td><a href="{{$.Base}}/installations/{{.Fingerprint}}"><code>{{short .Fingerprint}}</code></a></td><td>{{.Version}}</td><td>{{.Environment}}</td><td>{{stamp .LastTelemetry}}</td>
+<td><a href="{{$.Base}}/installations/{{.Fingerprint}}"><code>{{short .Fingerprint}}</code></a></td><td>{{.Name}}</td><td>{{.Version}}</td><td>{{.Environment}}</td><td>{{stamp .LastTelemetry}}</td>
 <td>{{template "status" .}}</td></tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">No installations match.</p>{{end}}
 {{template "pageLinks" .}}{{end}}
@@ -245,6 +245,7 @@
 </dl>
 <form method="post" class="side stack">
 {{template "csrf" $}}
+<label>Name <input name="name" maxlength="100" value="{{.Name}}"></label>
 <label class="check"><input type="checkbox" name="blocked" value="1" {{if .Blocked}}checked{{end}}> Block new submissions</label>
 <label class="check"><input type="checkbox" name="excluded" value="1" {{if .Excluded}}checked{{end}}> Exclude from charts and counts</label>
 <label>Note <textarea name="note" maxlength="1000" rows="3">{{.Note}}</textarea></label>

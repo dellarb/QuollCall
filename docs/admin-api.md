@@ -48,7 +48,7 @@ Product setting keys are `telemetry`, `feedback`, `proof`,
 override inherits the global setting. Proof is 0–26 bits. Rates are 1–60/hour.
 Retention is 1–730 days and inactivity is 1–365 days.
 
-Installation edits accept `{"blocked":true,"excluded":true,"note":"..." }`
+Installation edits accept `{"blocked":true,"excluded":true,"name":"...","note":"..." }`; `name` is free text up to 100 characters.
 with any field omitted to leave it as-is. Feedback edits similarly accept
 `status` (new/read/archived), `priority` (low/normal/high), `tags` (up to 16
 labels), and `notes`. Installation deletion preserves feedback. A blocked

@@ -120,6 +120,10 @@ func TestDashboardManagementAndXSS(t *testing.T) {
 	triage := url.Values{"_csrf": {csrf[1]}, "op": {"save"}, "priority": {"high"}, "tags": {"reviewed"}, "notes": {"operator note"}}
 	status(t, a, browser.request("POST", "/products/actual-ui/feedback/1", triage), 303, "")
 	status(t, a, browser.request("GET", "/products/actual-ui/feedback/1", nil), 200, "operator note")
+	name := url.Values{"_csrf": {csrf[1]}, "op": {"save"}, "name": {"Till <b>3</b>"}}
+	status(t, a, browser.request("POST", "/products/actual-ui/installations/"+fp, name), 303, "")
+	status(t, a, browser.request("GET", "/products/actual-ui/installations", nil), 200, "Till &lt;b&gt;3&lt;/b&gt;")
+	status(t, a, browser.request("GET", "/products/actual-ui/installations/"+fp, nil), 200, `value="Till &lt;b&gt;3&lt;/b&gt;"`)
 	csv := call(a, browser.request("GET", "/products/actual-ui/export/feedback", nil))
 	if csv.Code != 200 || !strings.Contains(csv.Body.String(), "'=2+2") || !strings.Contains(csv.Header().Get("Content-Type"), "text/csv") {
 		t.Fatalf("CSV formula not escaped: %d %s", csv.Code, csv.Body)
