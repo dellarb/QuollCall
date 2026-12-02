@@ -430,6 +430,9 @@ func (a *Admin) installationUpdate(w http.ResponseWriter, r *http.Request, p Pro
 	}
 	switch r.PostForm.Get("op") {
 	case "delete":
+		if r.PostForm.Get("confirm") != fp[:12] {
+			return errInvalid
+		}
 		if err := a.store.deleteInstallation(ctx, p.Slug, fp); err != nil {
 			return err
 		}

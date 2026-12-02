@@ -280,9 +280,3 @@ h2 .note { font-size: .8rem; font-weight: 600; color: var(--ink-2); border: 1.5p
 .danger-zone summary { color: var(--red); cursor: pointer; }
 button.danger.big { background: var(--red); color: #fff; font-weight: 700; padding: .8em 1.6em; font-size: 1.1em; margin-left: 0; }
 button.danger.big:hover { filter: brightness(.9); background: var(--red); }
-.confirm-delete { position: relative; display: inline-block; }
-.confirm-delete > summary { list-style: none; cursor: pointer; border: 1px solid currentColor; border-radius: inherit; padding: .5em 1em; color: var(--red); background: var(--sheet); font: inherit; }
-.confirm-delete > summary::-webkit-details-marker { display: none; }
-.confirm-delete > summary:hover { background: var(--red-soft); }
-.confirm-delete .pop { position: absolute; right: 0; bottom: calc(100% + .5rem); z-index: 5; width: min(22rem, 90vw); padding: 1rem; background: var(--sheet); border: 2px solid var(--red); border-radius: inherit; }
-.confirm-delete .pop p { margin: 0 0 .75rem; }
