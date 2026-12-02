@@ -67,17 +67,35 @@ func (a *Admin) destinationUpdate(w http.ResponseWriter, r *http.Request, p Prod
 }
 
 func readTransport(form url.Values, d *Destination) {
-	d.Name, d.Kind = strings.TrimSpace(form.Get("name")), form.Get("kind")
-	if raw := strings.TrimSpace(form.Get("url")); raw != "" {
+	kind := form.Get("kind")
+	if d.Kind != kind {
+		d.URL, d.Secret = "", ""
+	}
+	d.Name, d.Kind = strings.TrimSpace(form.Get("name")), kind
+	d.Topic, d.Header, d.ChatID = "", "", ""
+	d.InboxID, d.Sender, d.Recipient = "", "", ""
+	secretField := "secret"
+	if kind == "telegram" {
+		d.ChatID = strings.TrimSpace(form.Get("chat_id"))
+		secretField = "bot_token"
+	} else if raw := strings.TrimSpace(form.Get("url")); raw != "" {
 		d.URL = raw
 	}
-	if raw := form.Get("secret"); raw != "" {
+	if raw := form.Get(secretField); raw != "" {
 		d.Secret = raw
-	} else if form.Get("clear_secret") == "1" {
+	} else if form.Get("clear_secret") == "1" && in(kind, "webhook", "ntfy") {
 		d.Secret = ""
 	}
-	d.Topic, d.Header = strings.TrimSpace(form.Get("topic")), strings.TrimSpace(form.Get("header"))
-	d.InboxID, d.Sender, d.Recipient = strings.TrimSpace(form.Get("inbox")), strings.TrimSpace(form.Get("sender")), strings.TrimSpace(form.Get("recipient"))
+	switch kind {
+	case "webhook":
+		d.Header = strings.TrimSpace(form.Get("header"))
+	case "ntfy":
+		d.Topic = strings.TrimSpace(form.Get("topic"))
+	case "mammoth":
+		d.InboxID = strings.TrimSpace(form.Get("inbox"))
+		d.Sender = strings.TrimSpace(form.Get("sender"))
+		d.Recipient = strings.TrimSpace(form.Get("recipient"))
+	}
 }
 
 func readAlertPolicy(form url.Values) alertPolicy {
@@ -135,7 +153,15 @@ func (a *Admin) defaultAlertConnectorUpdate(w http.ResponseWriter, r *http.Reque
 }
 
 func (a *Admin) productConnectorUpdate(w http.ResponseWriter, r *http.Request, p Product) error {
-	if err := a.store.saveConnectorSelection(r.Context(), p.Slug, r.PostForm.Get("connector"), readAlertPolicy(r.PostForm)); err != nil {
+	rules := productAlertRules{Choices: make(map[string]string), alertPolicy: readAlertPolicy(r.PostForm)}
+	for _, event := range alertEvents {
+		choices := r.PostForm["connector_"+event.Kind]
+		if len(choices) != 1 {
+			return errInvalid
+		}
+		rules.Choices[event.Kind] = choices[0]
+	}
+	if err := a.store.saveProductAlertRules(r.Context(), p.Slug, rules); err != nil {
 		return err
 	}
 	http.Redirect(w, r, "/products/"+p.Slug+"/settings#notifications", 303)

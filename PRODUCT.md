@@ -23,7 +23,7 @@ Privacy-first, self-hosted telemetry for self-hosted software: opt-in only, no t
 - Private admin UI on a separate listener with an operator sign-in page.
 - Per product: overview, installations, metrics, error counters, feedback inbox, settings (collection, retention, notification destinations).
 - System-wide: product list, global defaults, storage and backups, admin API tokens.
-- Notifications go out via webhook, ntfy or Mammoth Mail; links in them point back into the admin.
+- Notifications go out via webhook, ntfy, Mammoth Mail or Telegram; links in them point back into the admin.
 
 ## Capabilities and Constraints
 

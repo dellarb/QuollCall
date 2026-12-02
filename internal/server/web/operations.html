@@ -68,17 +68,21 @@
 <section class="section" id="notifications" aria-labelledby="notifications-h">
 <h2 id="notifications-h">Alerts</h2>
 {{if .Connectors}}
-<details class="disclosure" open><summary><strong>Shared connector</strong></summary>
-<form method="post" action="{{.Base}}/connector" class="stack shared-route">
+<form method="post" action="{{.Base}}/connector" class="stack alert-rules">
 {{template "csrf" .}}
-<div class="grid"><label>Connector <select name="connector">
-<option value="">No shared connector</option>
-{{if .DefaultConnector}}<option value="default" {{if eq .ConnectorSelection.Choice "default"}}selected{{end}}>Use system default ({{.DefaultConnector}})</option>{{end}}
-{{range .Connectors}}<option value="{{.ID}}" {{if eq $.ConnectorSelection.Choice .ID}}selected{{end}}>{{.Name}}</option>{{end}}
-</select></label></div>
-{{template "alertFields" .ConnectorSelection}}
-<div class="actions"><button>Save shared connector</button> <a href="/system#connectors">Manage connectors</a></div>
-</form></details>
+<div class="grid">
+{{range alertEvents}}
+{{$choice := index $.AlertRules.Choices .Kind}}
+<label>{{.Label}} <select name="connector_{{.Kind}}">
+<option value="">Off</option>
+{{if $.DefaultConnector}}<option value="default" {{if eq $choice "default"}}selected{{end}}>Use system default ({{$.DefaultConnector}})</option>{{end}}
+{{range $.Connectors}}<option value="{{.ID}}" {{if eq $choice .ID}}selected{{end}}>{{.Name}}</option>{{end}}
+</select></label>
+{{end}}
+</div>
+{{template "feedbackAlertFields" .AlertRules}}
+<div class="actions"><button>Save alert rules</button> <a href="/system#connectors">Manage connectors</a></div>
+</form>
 {{else}}
 <p class="muted">To share an alert destination across products, <a href="/system#connectors">add a connector in System</a>.</p>
 {{end}}
@@ -89,7 +93,7 @@
 {{template "csrf" $}}{{template "destinationFields" .}}
 <div class="actions"><button name="op" value="save">Save</button><button class="danger" name="op" value="delete" formnovalidate>Delete</button></div>
 </form></details>{{end}}
-<details class="disclosure" {{if and (not .Destinations) (not .ConnectorSelection.Choice)}}open{{end}}><summary>Add destination</summary>
+<details class="disclosure" {{if and (not .Destinations) (not .AlertRules.Choices)}}open{{end}}><summary>Add product-only destination</summary>
 <form method="post" action="{{.Base}}/destinations" class="stack dest">
 {{template "csrf" .}}{{template "newDestinationFields" .}}
 <div class="actions"><button>Add destination</button></div>
@@ -113,16 +117,21 @@
 <option value="webhook" {{if eq .Kind "webhook"}}selected{{end}}>Webhook</option>
 <option value="ntfy" {{if eq .Kind "ntfy"}}selected{{end}}>ntfy</option>
 <option value="mammoth" {{if eq .Kind "mammoth"}}selected{{end}}>Mammoth Mail</option>
+<option value="telegram" {{if eq .Kind "telegram"}}selected{{end}}>Telegram</option>
 </select></label>
-<label class="span2">URL <input type="url" name="url" maxlength="2048" {{if .ID}}placeholder="Unchanged"{{else}}required{{end}}></label>
-<label>Secret <input type="password" name="secret" maxlength="1024" autocomplete="new-password" placeholder="{{if .Secret}}Unchanged{{else}}Token or API key{{end}}"></label>
+<label class="span2 for-http"><span class="for-webhook">Endpoint URL</span><span class="for-server">Server URL</span>
+<input inputmode="url" name="url" maxlength="2048" {{if .URL}}placeholder="Unchanged"{{end}}></label>
+<label class="for-http"><span class="for-webhook">Secret (optional)</span><span class="for-ntfy">Bearer token (optional)</span><span class="for-mammoth">API token</span>
+<input type="password" name="secret" maxlength="1024" autocomplete="new-password" {{if and .Secret (ne .Kind "telegram")}}placeholder="Unchanged"{{end}}></label>
 <label class="for-webhook">Header name <input name="header" maxlength="64" value="{{.Header}}" placeholder="X-Custom (optional)"></label>
 <label class="for-ntfy">Topic <input name="topic" maxlength="64" value="{{.Topic}}"></label>
 <label class="for-mammoth">Inbox ID <input name="inbox" maxlength="100" value="{{.InboxID}}"></label>
-<label class="for-mammoth">To <input type="email" name="recipient" value="{{.Recipient}}"></label>
-<label class="for-mammoth">From <input type="email" name="sender" value="{{.Sender}}"></label>
+<label class="for-mammoth">To <input inputmode="email" name="recipient" value="{{.Recipient}}"></label>
+<label class="for-mammoth">From (optional) <input inputmode="email" name="sender" value="{{.Sender}}"></label>
+<label class="for-telegram">Bot token <input type="password" name="bot_token" maxlength="1024" autocomplete="new-password" {{if and .Secret (eq .Kind "telegram")}}placeholder="Unchanged"{{end}}></label>
+<label class="for-telegram">Chat ID <input name="chat_id" maxlength="33" value="{{.ChatID}}" placeholder="Numeric ID or @channel"></label>
 </div>
-{{if .Secret}}<label class="check"><input type="checkbox" name="clear_secret" value="1"> Remove stored secret</label>{{end}}
+{{if .Secret}}<label class="check for-optional-auth"><input type="checkbox" name="clear_secret" value="1"> Remove stored secret</label>{{end}}
 {{end}}
 
 {{define "alertFields"}}
@@ -133,12 +142,15 @@
 <label class="check"><input type="checkbox" name="event" value="version" {{if subscribed .Events "version"}}checked{{end}}> New version</label>
 <label class="check"><input type="checkbox" name="event" value="metric" {{if subscribed .Events "metric"}}checked{{end}}> New metric</label>
 </fieldset>
-<fieldset class="checks"><legend>Include in feedback alerts</legend>
+{{template "feedbackAlertFields" .}}
+</div>{{end}}
+
+{{define "feedbackAlertFields"}}
+<fieldset class="checks feedback-alert-fields"><legend>Include in feedback alerts</legend>
 <label class="check"><input type="checkbox" name="message" value="1" {{if .IncludeMessage}}checked{{end}}> Message</label>
 <label class="check"><input type="checkbox" name="context" value="1" {{if .IncludeContext}}checked{{end}}> Metadata</label>
 <label class="check"><input type="checkbox" name="reply" value="1" {{if .IncludeReply}}checked{{end}}> Reply email</label>
-</fieldset>
-</div>{{end}}
+</fieldset>{{end}}
 
 {{define "deliveries"}}
 {{if .}}<div class="scroll"><table class="dense"><thead><tr><th scope="col">Time</th><th scope="col">Destination</th><th scope="col">Event</th><th scope="col">State</th><th scope="col" class="num">Attempts</th><th scope="col" class="num">HTTP</th></tr></thead>

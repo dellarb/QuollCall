@@ -255,11 +255,16 @@ h2 .note { font-size: .8rem; font-weight: 600; color: var(--ink-2); border: 1.5p
 .disclosure > summary:hover { text-decoration: underline; }
 .disclosure > form { padding: .25rem 0 1.25rem; }
 .disclosure + h3 { margin-top: 2rem; }
-.dest:has(option[value=webhook]:checked) :is(.for-ntfy, .for-mammoth),
-.dest:has(option[value=ntfy]:checked) :is(.for-webhook, .for-mammoth),
-.dest:has(option[value=mammoth]:checked) :is(.for-webhook, .for-ntfy) { display: none; }
+.dest:not(:has(select[name=kind] option[value=webhook]:checked)) .for-webhook,
+.dest:not(:has(select[name=kind] option[value=ntfy]:checked)) .for-ntfy,
+.dest:not(:has(select[name=kind] option[value=mammoth]:checked)) .for-mammoth,
+.dest:not(:has(select[name=kind] option[value=telegram]:checked)) .for-telegram,
+.dest:has(select[name=kind] option[value=webhook]:checked) .for-server,
+.dest:has(select[name=kind] option[value=telegram]:checked) .for-http,
+.dest:has(select[name=kind] :is(option[value=mammoth], option[value=telegram]):checked) .for-optional-auth { display: none; }
 .connector-default { margin-bottom: 1rem; }
-.shared-route:has(option[value=""]:checked) .alert-policy { display: none; }
+.alert-rules { margin-bottom: 1rem; }
+.alert-rules:has(select[name=connector_feedback] option[value=""]:checked) .feedback-alert-fields { display: none; }
 
 .pager { display: flex; gap: 1.5rem; margin-top: 1rem; }
 

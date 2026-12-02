@@ -23,7 +23,7 @@ import (
 type Destination struct {
 	ID, Product, Name                            string
 	Kind, URL, Topic, Header, Secret             string
-	InboxID, Sender, Recipient                   string
+	InboxID, Sender, Recipient, ChatID           string
 	Events                                       []string
 	IncludeMessage, IncludeContext, IncludeReply bool
 }
@@ -38,6 +38,8 @@ func endpointURL(raw string) (*url.URL, error) {
 
 var customHeader = regexp.MustCompile(`^X-[A-Za-z0-9-]{1,62}$`)
 var ntfyTopic = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var botToken = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
+var telegramUsername = regexp.MustCompile(`^@[A-Za-z0-9_]{1,32}$`)
 
 func validDestination(d Destination) bool {
 	return validTransport(d) && validAlertEvents(d.Events)
@@ -56,13 +58,21 @@ func validAlertEvents(events []string) bool {
 }
 
 func validTransport(d Destination) bool {
-	u, err := endpointURL(d.URL)
-	if err != nil || strings.TrimSpace(d.Name) == "" || !protocol.CleanText(d.Name, 100, false) ||
-		!in(d.Kind, "webhook", "ntfy", "mammoth") ||
+	if strings.TrimSpace(d.Name) == "" || !protocol.CleanText(d.Name, 100, false) ||
+		!in(d.Kind, "webhook", "ntfy", "mammoth", "telegram") ||
 		!protocol.CleanText(d.Secret, 1024, false) || len(d.Secret) > 1024 || (d.Secret != "" && strings.TrimSpace(d.Secret) != d.Secret) {
 		return false
 	}
 	if d.Header != "" && (d.Kind != "webhook" || !customHeader.MatchString(d.Header)) {
+		return false
+	}
+	if d.Kind == "telegram" {
+		id, err := strconv.ParseInt(d.ChatID, 10, 64)
+		return d.URL == "" && botToken.MatchString(d.Secret) &&
+			((err == nil && id != 0) || telegramUsername.MatchString(d.ChatID))
+	}
+	u, err := endpointURL(d.URL)
+	if err != nil {
 		return false
 	}
 	switch d.Kind {
@@ -191,7 +201,7 @@ func (n *Notifier) run() {
 		select {
 		case e := <-n.queue:
 			query, cancel := context.WithTimeout(n.ctx, 3*time.Second)
-			dests, err := n.store.notificationDestinations(query, e.Product)
+			dests, err := n.store.notificationDestinations(query, e.Product, e.Kind)
 			cancel()
 			if err != nil {
 				n.dropped.Add(1)
@@ -295,7 +305,11 @@ func (n *Notifier) record(id string, attempts int, state string, status any) err
 }
 
 func (n *Notifier) send(d Destination, m message) (int, string, bool) {
-	u, err := endpointURL(d.URL)
+	endpoint := d.URL
+	if d.Kind == "telegram" {
+		endpoint = "https://api.telegram.org/bot" + d.Secret + "/sendMessage"
+	}
+	u, err := endpointURL(endpoint)
 	if err != nil {
 		return 0, "failed", false
 	}
@@ -319,12 +333,14 @@ func (n *Notifier) send(d Destination, m message) (int, string, bool) {
 	if len(m.Context) > 0 {
 		text += "\nContext: " + jsonText(m.Context)
 	}
-	text += "\n" + m.Dashboard
+	link := "\n" + m.Dashboard
 
 	headers := make(http.Header)
-	headers.Set("Idempotency-Key", m.ID)
 	headers.Set("Content-Type", "application/json")
-	if d.Secret != "" {
+	if d.Kind != "telegram" {
+		headers.Set("Idempotency-Key", m.ID)
+	}
+	if d.Secret != "" && d.Kind != "telegram" {
 		if d.Header != "" {
 			headers.Set(d.Header, d.Secret)
 		} else {
@@ -340,7 +356,7 @@ func (n *Notifier) send(d Destination, m message) (int, string, bool) {
 		headers.Set("Content-Type", "text/plain; charset=utf-8")
 		headers.Set("Title", "QuollCall "+m.Event)
 		headers.Set("Click", m.Dashboard)
-		payload = text
+		payload = text + link
 	case "mammoth":
 		u = u.JoinPath("v1", "send")
 		type mail struct {
@@ -350,7 +366,18 @@ func (n *Notifier) send(d Destination, m message) (int, string, bool) {
 			Subject string   `json:"subject"`
 			Text    string   `json:"text"`
 		}
-		payload = jsonText(mail{d.InboxID, d.Sender, []string{d.Recipient}, title, text})
+		payload = jsonText(mail{d.InboxID, d.Sender, []string{d.Recipient}, title, text + link})
+	case "telegram":
+		const maxMessage = 4096
+		var chat any = d.ChatID
+		if id, err := strconv.ParseInt(d.ChatID, 10, 64); err == nil {
+			chat = id
+		}
+		truncatedLink := []rune(link)
+		truncatedLink = truncatedLink[:min(len(truncatedLink), maxMessage)]
+		body := []rune(text)
+		body = body[:min(len(body), maxMessage-len(truncatedLink))]
+		payload = jsonText(map[string]any{"chat_id": chat, "text": string(body) + string(truncatedLink)})
 	}
 	req, err := http.NewRequestWithContext(n.ctx, "POST", u.String(), strings.NewReader(payload))
 	if err != nil {
@@ -359,11 +386,22 @@ func (n *Notifier) send(d Destination, m message) (int, string, bool) {
 	req.Header = headers
 	res, err := n.http.Do(req)
 	if err != nil {
-		// ntfy does not offer an idempotency guarantee for an ambiguous POST.
-		return 0, "unknown", d.Kind != "ntfy" && !errors.Is(err, context.Canceled)
+		// These transports cannot deduplicate an ambiguous POST.
+		return 0, "unknown", !in(d.Kind, "ntfy", "telegram") && !errors.Is(err, context.Canceled)
 	}
 	defer res.Body.Close()
 	code := res.StatusCode
+	if d.Kind == "telegram" && code >= 200 && code < 300 {
+		var result struct{ OK *bool }
+		raw, err := io.ReadAll(io.LimitReader(res.Body, 65537))
+		if err != nil || len(raw) > 65536 || decodeText(string(raw), &result) != nil || result.OK == nil {
+			return code, "unknown", false
+		}
+		if *result.OK {
+			return code, "accepted", false
+		}
+		return code, "failed", false
+	}
 	if d.Kind == "mammoth" && code == 200 {
 		raw, err := io.ReadAll(io.LimitReader(res.Body, 65537))
 		var result struct {

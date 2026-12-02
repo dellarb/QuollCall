@@ -27,7 +27,7 @@ var dashboard = template.Must(template.New("dashboard").Funcs(template.FuncMap{
 	"json": jsonText, "number": number, "bin": binLabel, "join": strings.Join, "value": metricValue,
 	"options":  func(values ...string) []string { return values },
 	"settings": settingGroup, "bytes": humanBytes, "route": versionRoute, "share": share, "observed": observed, "pair": func(s, d Settings, inherit bool) settingsPair { return settingsPair{s, d, inherit} },
-	"subscribed": subscribed, "newDestination": newDestination, "yesno": func(v *bool) string {
+	"subscribed": subscribed, "newDestination": newDestination, "alertEvents": func() any { return alertEvents }, "yesno": func(v *bool) string {
 		if v == nil {
 			return ""
 		}
@@ -62,7 +62,7 @@ type dashboardView struct {
 	Destinations                               []Destination
 	Connectors                                 []alertConnector
 	DefaultConnector                           string
-	ConnectorSelection                         connectorSelection
+	AlertRules                                 productAlertRules
 	Deliveries                                 []Delivery
 	Summaries                                  []productSummary
 	HeadlineEnvs                               []string
@@ -379,7 +379,7 @@ func (a *Admin) productPage(w http.ResponseWriter, r *http.Request, p Product) e
 				break
 			}
 		}
-		view.ConnectorSelection, err = a.store.connectorSelection(ctx, p.Slug)
+		view.AlertRules, err = a.store.productAlertRules(ctx, p.Slug)
 		if err != nil {
 			return err
 		}

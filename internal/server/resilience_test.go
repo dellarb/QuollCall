@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dellarb/quollcall/internal/testsupport"
 	"github.com/dellarb/quollcall/protocol"
 )
 
@@ -134,10 +135,56 @@ func TestMigrateExistingSchema(t *testing.T) {
 	}
 	defer s.Close()
 	p, err := s.product(context.Background(), "legacy")
-	if err != nil || p.Name != "Prior product" || scalar(t, s, "PRAGMA user_version") != 5 ||
+	if err != nil || p.Name != "Prior product" || scalar(t, s, "PRAGMA user_version") != 6 ||
 		scalar(t, s, "SELECT count(*) FROM notification_deliveries") != 0 {
 		t.Fatalf("migration lost data %+v %v", p, err)
 	}
+}
+
+func TestMigrateProductAlertRules(t *testing.T) {
+	beginParallel(t)
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	for _, file := range []string{"001.sql", "002.sql", "003.sql", "004.sql", "005.sql"} {
+		schema, err := migrations.ReadFile("migrations/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := old.Exec(string(schema)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := old.Exec(`PRAGMA user_version=5;
+		INSERT INTO products VALUES ('following','Following','{}'),('pinned','Pinned','{}'),('off','Off','{}');
+		INSERT INTO alert_connectors VALUES ('default-id','Default','{"Kind":"ntfy"}',1),('pinned-id','Pinned','{"Kind":"webhook"}',0);
+		INSERT INTO product_alert_connectors VALUES
+			('following',NULL,'{"Events":["feedback","installation"],"IncludeMessage":true,"IncludeReply":true}'),
+			('pinned','pinned-id','{"Events":["version","metric"],"IncludeContext":true}');`); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	following, err := s.productAlertRules(ctx, "following")
+	testsupport.True(t, err == nil && following.IncludeMessage && following.IncludeReply && !following.IncludeContext, "migrate feedback opt-ins")
+	testsupport.Equal(t, following.Choices, map[string]string{"feedback": "default", "installation": "default"}, "migrate default routes")
+	pinned, err := s.productAlertRules(ctx, "pinned")
+	testsupport.True(t, err == nil, "load named routes")
+	testsupport.Equal(t, pinned.Choices, map[string]string{"version": "pinned-id", "metric": "pinned-id"}, "migrate named routes")
+	off, err := s.productAlertRules(ctx, "off")
+	testsupport.True(t, err == nil && len(off.Choices) == 0, "keep unset routes off")
+	dests, err := s.notificationDestinations(ctx, "following", "installation")
+	testsupport.True(t, err == nil && len(dests) == 1 && !dests[0].IncludeMessage && !dests[0].IncludeReply, "scope feedback opt-ins to feedback")
 }
 
 func TestTrustedProxyBoundary(t *testing.T) {

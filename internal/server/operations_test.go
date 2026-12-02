@@ -5,6 +5,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -51,6 +52,8 @@ func TestNotificationAdaptersAndDuplicate(t *testing.T) {
 			w.WriteHeader(200)
 		case "/v1/send":
 			w.Write([]byte(`{"queued":true,"message":{"id":"msg_test","status":"pending"}}`))
+		case "/bot123:telegram-canary/sendMessage":
+			w.Write([]byte(`{"ok":true,"result":{"message_id":1}}`))
 		default:
 			w.WriteHeader(404)
 		}
@@ -61,6 +64,7 @@ func TestNotificationAdaptersAndDuplicate(t *testing.T) {
 		{Kind: "ntfy", Name: "b", URL: sink.URL, Topic: "alerts", Secret: "ntfy-canary", Events: []string{"feedback"}},
 		{Kind: "mammoth", Name: "c", URL: sink.URL, InboxID: "in_fixture", Sender: "ops@example.test", Recipient: "review@example.test",
 			Secret: "mammoth-canary", Events: []string{"feedback"}, IncludeMessage: true},
+		{Kind: "telegram", Name: "d", ChatID: "-100123456", Secret: "123:telegram-canary", Events: []string{"feedback"}},
 	}
 	for _, d := range cases {
 		d.Product = "demo"
@@ -73,6 +77,8 @@ func TestNotificationAdaptersAndDuplicate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer n.Close()
+	transport := n.http.Transport
+	n.http.Transport = telegramTestTransport{transport, sink.URL}
 	h, _ := NewIngest(s, "", testLimits)
 	h.UseNotifier(n)
 	key := newKey(t)
@@ -80,12 +86,12 @@ func TestNotificationAdaptersAndDuplicate(t *testing.T) {
 	status(t, h, signed(t, protocol.FeedbackPath, f, key), 201, "accepted")
 	status(t, h, signed(t, protocol.FeedbackPath, f, key), 201, "accepted")
 	eventually(t, func() bool {
-		return scalar(t, s, "SELECT count(*) FROM notification_deliveries WHERE state='accepted'") == 3
+		return scalar(t, s, "SELECT count(*) FROM notification_deliveries WHERE state='accepted'") == 4
 	})
 	n.Close()
 	mu.Lock()
 	defer mu.Unlock()
-	if len(received) != 4 || received[0].Key != received[1].Key || received[0].Body != received[1].Body {
+	if len(received) != 5 || received[0].Key != received[1].Key || received[0].Body != received[1].Body {
 		t.Fatalf("delivery counts or idempotency wrong: %+v", received)
 	}
 	if received[0].Custom != "custom-canary" || !strings.Contains(received[0].Body, `"dashboard_url":"https://admin.example/products/demo/feedback/1"`) {
@@ -98,11 +104,33 @@ func TestNotificationAdaptersAndDuplicate(t *testing.T) {
 		!strings.Contains(received[3].Body, `"to":["review@example.test"]`) || !strings.Contains(received[3].Body, "message-canary") {
 		t.Fatalf("Mammoth contract %+v", received[3])
 	}
+	if got := received[4]; got.Path != "/bot123:telegram-canary/sendMessage" || got.Auth != "" || got.Key != "" ||
+		!strings.Contains(got.Body, `"chat_id":-100123456`) || !strings.Contains(got.Body, "/feedback/1") {
+		t.Fatalf("Telegram contract %+v", got)
+	}
 	for i, r := range received {
-		if (i < 3 && strings.Contains(r.Body, "message-canary")) || strings.Contains(r.Body, "secret@example.test") || strings.Contains(r.Body, "private-canary") {
+		if (i != 3 && strings.Contains(r.Body, "message-canary")) || strings.Contains(r.Body, "secret@example.test") || strings.Contains(r.Body, "private-canary") {
 			t.Fatalf("unexpected feedback context at adapter %d", i)
 		}
 	}
+}
+
+type telegramTestTransport struct {
+	http.RoundTripper
+	sink string
+}
+
+func (tr telegramTestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Scheme == "https" && r.URL.Host == "api.telegram.org" {
+		n := r.Clone(r.Context())
+		u, err := url.Parse(tr.sink + r.URL.Path)
+		if err != nil {
+			return nil, err
+		}
+		n.URL, n.Host = u, u.Host
+		return tr.RoundTripper.RoundTrip(n)
+	}
+	return tr.RoundTripper.RoundTrip(r)
 }
 
 func TestNotificationSettingsAndInterruption(t *testing.T) {
@@ -163,13 +191,19 @@ func TestSharedAlertConnectors(t *testing.T) {
 	}
 	primary, secondary := catalog[0].ID, catalog[1].ID
 	selection := func(id string) url.Values { return url.Values{"connector": {id}} }
+	rules := func(installation, feedback string) url.Values {
+		return url.Values{"connector_installation": {installation}, "connector_feedback": {feedback},
+			"connector_version": {""}, "connector_metric": {""}}
+	}
 	post("/system/connectors/default", selection(primary), 303)
-	post("/products/demo/connector", url.Values{"connector": {"default"}, "event": {"feedback"}, "message": {"1"}}, 303)
-	post("/products/pinned/connector", url.Values{"connector": {primary}, "event": {"feedback"}}, 303)
+	demo := rules(primary, "default")
+	demo.Set("message", "1")
+	post("/products/demo/connector", demo, 303)
+	post("/products/pinned/connector", rules("", primary), 303)
 	post("/system/connectors/default", selection(""), 409)
 	post("/system/connectors/"+primary, url.Values{"op": {"delete"}}, 409)
 	post("/system/connectors/default", selection(protocol.RandomID()), 400)
-	post("/products/demo/connector", url.Values{"connector": {protocol.RandomID()}, "event": {"feedback"}}, 400)
+	post("/products/demo/connector", rules(primary, protocol.RandomID()), 400)
 	for path, expected := range map[string]string{
 		"/system":                 "Used by demo, pinned",
 		"/products/demo/settings": "Use system default (Primary)",
@@ -186,7 +220,7 @@ func TestSharedAlertConnectors(t *testing.T) {
 	local := connector("Local", sink.URL+"/local-path", "")
 	local.Set("event", "feedback")
 	post("/products/demo/destinations", local, 303)
-	if dests, err := s.notificationDestinations(ctx, "legacy"); err != nil || len(dests) != 0 {
+	if dests, err := s.notificationDestinations(ctx, "legacy", "feedback"); err != nil || len(dests) != 0 {
 		t.Fatalf("legacy product inherited a connector: count=%d err=%v", len(dests), err)
 	}
 
@@ -197,40 +231,79 @@ func TestSharedAlertConnectors(t *testing.T) {
 	defer n.Close()
 	h, _ := NewIngest(s, "", testLimits)
 	h.UseNotifier(n)
+	key := newKey(t)
+	report := envelope(t, key, "demo", now, telemetryData)
+	status(t, h, signed(t, protocol.TelemetryPath, report, key), 201, "accepted")
 	for _, product := range []string{"demo", "pinned"} {
 		key := newKey(t)
 		f := envelope(t, key, product, now, `{"type":"bug","subject":"Alert test","message":"private-message","reply_email":"private@example.test","metadata":{"environment":"private-env"}}`)
 		status(t, h, signed(t, protocol.FeedbackPath, f, key), 201, "accepted")
 	}
 	eventually(t, func() bool {
-		return scalar(t, s, "SELECT count(*) FROM notification_deliveries WHERE state='accepted'") == 3
+		return scalar(t, s, "SELECT count(*) FROM notification_deliveries WHERE state='accepted'") == 4
 	})
 	n.Close()
 	close(deliveries)
-	want := map[string]struct{ auth, product string }{
-		"/primary-path":   {"Bearer rotated-token", "pinned"},
-		"/secondary-path": {"Bearer second-token", "demo"},
-		"/local-path":     {"", "demo"},
+	want := map[[2]string]struct{ auth, product string }{
+		{"/primary-path", "installation"}: {"Bearer rotated-token", "demo"},
+		{"/primary-path", "feedback"}:     {"Bearer rotated-token", "pinned"},
+		{"/secondary-path", "feedback"}:   {"Bearer second-token", "demo"},
+		{"/local-path", "feedback"}:       {"", "demo"},
 	}
 	for got := range deliveries {
-		expected, ok := want[got.Path]
+		var body message
+		if err := json.Unmarshal([]byte(got.Body), &body); err != nil {
+			t.Fatal(err)
+		}
+		key := [2]string{got.Path, body.Event}
+		expected, ok := want[key]
 		if !ok || got.Auth != expected.auth || !strings.Contains(got.Body, `"product":"`+expected.product+`"`) ||
 			strings.Contains(got.Body, "private-message") != (got.Path == "/secondary-path") ||
 			strings.Contains(got.Body, "private@example.test") || strings.Contains(got.Body, "private-env") {
 			t.Errorf("unexpected request to %s", got.Path)
 		}
-		delete(want, got.Path)
+		delete(want, key)
 	}
 	if len(want) != 0 {
 		t.Error("some destinations did not receive an alert")
 	}
-	post("/products/demo/connector", selection(""), 303)
+	post("/products/demo/connector", rules("", ""), 303)
 	post("/system/connectors/default", selection(""), 303)
 	if err := s.deleteProduct(ctx, "pinned"); err != nil {
 		t.Fatal(err)
 	}
 	post("/system/connectors/"+primary, url.Values{"op": {"delete"}}, 303)
 	post("/system/connectors/"+secondary, url.Values{"op": {"delete"}}, 303)
+}
+
+func TestTelegramConnectorSettings(t *testing.T) {
+	beginParallel(t)
+	s, _ := fixture(t)
+	a := adminFixture(t, s)
+	browser := operatorFixture(a)
+	form := url.Values{"_csrf": {browser.csrf}, "name": {"Telegram"}, "kind": {"webhook"},
+		"url": {"https://notify.example/private-endpoint"}, "secret": {"123:old-secret"}}
+	const settings = "/system/connectors"
+	status(t, a, browser.request("POST", settings, form), 303, "")
+	ctx := context.Background()
+	connectors, err := s.alertConnectors(ctx)
+	if err != nil || len(connectors) != 1 {
+		t.Fatalf("connector catalog: count=%d err=%v", len(connectors), err)
+	}
+	edit := settings + "/" + connectors[0].ID
+	form.Set("kind", "telegram")
+	form.Set("chat_id", "@ops_alerts")
+	status(t, a, browser.request("POST", edit, form), 400, "")
+	form.Set("bot_token", "123:new-secret")
+	status(t, a, browser.request("POST", edit, form), 303, "")
+	form.Del("bot_token")
+	status(t, a, browser.request("POST", edit, form), 303, "")
+	connector, err := s.alertConnector(ctx, connectors[0].ID)
+	testsupport.True(t, err == nil && connector.Kind == "telegram" && connector.URL == "" && connector.Secret == "123:new-secret", "keep only the Telegram credential")
+	page := call(a, browser.request("GET", "/system", nil))
+	body := page.Body.String()
+	testsupport.True(t, page.Code == 200 && strings.Contains(body, `value="telegram" selected`) &&
+		strings.Contains(body, "@ops_alerts") && !strings.Contains(body, "123:new-secret") && !strings.Contains(body, "private-endpoint"), "render Telegram edit without credentials")
 }
 
 func TestRetentionBackupAndRestore(t *testing.T) {
