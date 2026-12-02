@@ -476,26 +476,25 @@ class Client:
         adjusted = False
         attempt = 0
         while True:
-            answered = False
             try:
                 self._transport.post(path, body, sig, token)
                 return
             except ResponseError as exc:
-                # A status line means the collector answered. If it is a
-                # retryable 429/5xx, an earlier attempt may already have been
-                # stored, so running out of retries or time is uncertain too.
+                # A retryable 429/5xx means an earlier attempt may already have
+                # been stored, so running out of retries or time is uncertain.
                 error: QuollCallError = exc
                 hint = exc.required_difficulty
                 delivered = exc.status == 429 or 500 <= exc.status <= 599
-                answered = True
+                if hint is None and not delivered:
+                    raise
             except DeliveryUncertainError as exc:
                 error, hint, delivered = exc, None, True
-            if answered:
-                # The request reached the collector; a deadline or withdrawal
-                # that fires now does not make delivery a definite failure.
-                if token.cancelled() and delivered:
-                    raise _uncertain(error)
-            token.check()
+            if token.cancelled():
+                # A deadline or withdrawal after the collector may have stored
+                # the request does not make delivery a definite failure.
+                if delivered:
+                    raise _exhausted(error)
+                token.check()
             if attempt == 2:
                 raise _exhausted(error) if delivered else error
             attempt += 1
@@ -511,14 +510,10 @@ class Client:
             backoff = 0.25 * (2 ** (attempt - 1))
             wait = backoff + _jitter(backoff / 2)
             if isinstance(error, ResponseError):
-                if not delivered:
-                    raise error
                 wait = max(wait, error.retry_after)
             if time.monotonic() + wait >= deadline:
-                raise _exhausted(error) if delivered else error
+                raise _exhausted(error)
             if token.wait(wait):
-                token.check()
-                # The token was cancelled (timeout or withdrawal) while an
+                # Cancelled (timeout or withdrawal) during back-off, after an
                 # earlier attempt may have reached the collector.
-                if delivered:
-                    raise _uncertain(error)
+                raise _exhausted(error)

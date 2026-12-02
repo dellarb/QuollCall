@@ -45,7 +45,14 @@ preview = client.preview_telemetry(level=2, policy_version=1, metrics={"reposito
 - **Errors** (`quollcall.QuollCallError` subclasses): `ConfigError` (constructor), `PayloadError`,
   `BusyError` (more than 4 concurrent feedback sends), `ResponseError` (`status`, `code`, `retry_after`),
   `DeliveryUncertainError` (may still have been stored; tell the user before resending), `DifficultyError`,
-  `ProofError`, `IdentityError`, `CancelledError` (timeout).
+  `ProofError`, `IdentityError`, `CancelledError` (timeout or withdrawal before anything could have been stored).
+- **Timeouts and retries:** up to three attempts with identical signed bytes. A `send_feedback(timeout=...)`
+  deadline or a withdrawal that fires after a request may have reached the collector (a 429/5xx, a dropped
+  connection, an unread or truncated response body) raises `DeliveryUncertainError`, never `CancelledError`; so
+  does running out of attempts after a 429/5xx (its `status` and `retry_after` are copied, and the response is
+  `__cause__`). Definitive 4xx responses are raised at once as `ResponseError`. The deadline is checked between
+  phases and also aborts the socket, including while a response body is being read, but DNS resolution and
+  connection set-up are only bounded by the 5 s connect timeout.
 - **Fork safety:** after `fork()` (gunicorn, multiprocessing) call `start()` in the child. Several processes sharing one
   `data_dir` share one identity; each re-reads `schedule.json` before sending so a sibling's recent report wins.
   This is best effort, not a lock, so prefer starting the client in one process.
@@ -58,7 +65,7 @@ preview = client.preview_telemetry(level=2, policy_version=1, metrics={"reposito
   It holds the GIL in short slices on the worker thread (or the thread calling `send_feedback`).
   Set `Config(difficulty=...)` lower only if your collector allows it.
 - **Transport:** `http.client` only, TLS verified with the system store (Alpine needs `ca-certificates`), no
-  redirects, no proxy support (`HTTP(S)_PROXY` is ignored), 8 s per request.
+  redirects, no proxy support (`HTTP(S)_PROXY` is ignored), 5 s to connect, 8 s per request, responses capped at 8 KiB.
 
 ## Development
 

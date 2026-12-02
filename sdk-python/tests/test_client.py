@@ -442,7 +442,7 @@ class SlowBody:
         # Bytes actually written: the body plus one filler chunk per extra slice.
         self.wire = body + chunk * (slices - 1)
         self.length = len(self.wire) if length is None else length
-        self.chunk, self.pace, self.slices, self.close = chunk, pace, slices, close
+        self.chunk, self.pace, self.slices, self.close_conn = chunk, pace, slices, close
         self.sent_header = threading.Event()
         self.received = b""
         self._stop = threading.Event()
@@ -479,7 +479,7 @@ class SlowBody:
                 if not data:
                     return
                 self.received += data
-            extra = b"Connection: close\r\n" if self.close else b""
+            extra = b"Connection: close\r\n" if self.close_conn else b""
             conn.sendall(b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\n"
                          + extra + b"Content-Length: " + str(self.length).encode() + b"\r\n\r\n")
             self.sent_header.set()
