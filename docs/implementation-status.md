@@ -170,3 +170,43 @@ full suite passed 32 tests with two skips in 24.288 s overall
 (`run-20261202-055221-243750964-7Z91tP`; source/cache state differs from
 the initial baseline). The workspace agent instructions already require
 reading `failures.txt` before individual logs or `raw.log`.
+
+
+## Test optimisation pass
+
+- Consolidated package build and vet into one cached `go test -c -vet=all`
+  operation and added configurable package lanes. Package discovery overlaps
+  compilation, while per-package `t.Parallel()` remains independently sized.
+- Kept `TestSDKCancelAndDNT` serial because it changes process-wide
+  `DO_NOT_TRACK`. Other protocol and SDK tests are isolated and parallel. The
+  Retry-After test uses Go virtual time with an HTTP client/server over an
+  in-memory connection, retaining its full time-window assertion.
+- The runner records command, checkout, toolchain, host/container resources,
+  phases, and per-test timings. The prior standalone agent instructions already
+  contained the read-from-disk rule, so no duplicate instructions file was added.
+
+### Warm-cache comparison
+
+The baseline runner from `5d75b0c` and the updated runner used the same source
+snapshot at `d8ba72c`, the same `golang:1.26-bookworm` image, shared Go caches,
+and the same host. Each command ran three times with the full suite enabled.
+Both versions reported 32 passes and three opt-in skips, for 35 test records.
+
+| Runner | Wall times | Median |
+| --- | --- | ---: |
+| Baseline | 2.744s, 3.006s, 2.873s | 2.873s |
+| Updated | 4.137s, 2.757s, 2.660s | 2.757s |
+
+The median improvement is 4%, far below the 3–5× target. The Retry-After test
+itself fell from about 1.52 seconds to 2 ms using virtual time, but compilation,
+container startup and the server suite dominate the measured run. Host details
+were 6 CPUs, 20,479,904 KiB RAM, 133,488,664 KiB filesystem space available,
+Linux 6.12.118, Docker 29.10.1, and Go 1.26.11 in the pinned image. Build and
+package timing breakdowns are in each run's `phases.tsv`. The full race-enabled
+suite also passed 32 tests with three skips in 50.543s, including race build
+cost.
+
+The measurements do not justify claiming the requested speedup. Keep the
+correctness-preserving parallel tests and virtual-time test, and revisit larger
+suite speedups only with a strategy that reduces measured build or container
+startup time. No test or assertion was removed or weakened.

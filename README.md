@@ -117,20 +117,27 @@ Detail goes to `dist/test-runs/<run>/` (`latest` links the newest):
 `summary.txt`, `failures.txt` with source lines, `detail/<package>/<Test>.log`,
 `raw.log`, `meta.txt`, `tests.txt`, and a `history.tsv` ledger one level up.
 Never re-run to see more output. Start with `failures.txt`, then read the
-individual test log and `raw.log` for more detail. The runner uses a local Go 1.26+ if present,
-otherwise the pinned `golang:1.26-bookworm` container with no network; set
-`QC_ENGINE=local|docker`, `QC_TIMEOUT` (seconds) or `QC_RACE=1` to override.
-Each package's test binary is built with `go test -c` (relinked only when
-sources change), vetted, and run in the same container, with the container's
-`/tmp` on tmpfs. Sizing comes from the machine and every value can be
-overridden: `QC_WORKERS` (default CPU count; test parallelism and CPU cap),
-`QC_MEM_MB` (default half of RAM), `QC_TMPFS_MB` (default min(1024, mem/8),
-`0` disables), `QC_CACHE` (module and build cache, default `../.build-cache`).
-The 20 `internal/server` tests call `t.Parallel()`; they use private
-`t.TempDir()` databases and `httptest` ports. Serial by design:
-`TestSDKCancelAndDNT` (`t.Setenv("DO_NOT_TRACK")` is process-wide) and the
-`protocol` and `sdk` tests (milliseconds; those packages run as their own
-processes alongside `internal/server`).
+individual test log and `raw.log` for more detail. The runner uses local
+Go 1.26+ if present, otherwise the pinned
+`golang:1.26-bookworm` container with no network. Set `QC_ENGINE=local|docker`,
+`QC_TIMEOUT` (seconds) or `QC_RACE=1` to override. `QC_PACKAGE` accepts a Go
+package pattern. `QC_SHARDS` controls package lanes and `QC_TEST_PARALLEL`
+controls `t.Parallel()` tests. Both default to `QC_WORKERS`, which defaults to
+the detected CPU count. Set concurrency to `1` for serial execution. The
+runner records discovery, build, per-package, test, and formatting timings.
+
+The engine compiles and vets packages in one cached
+`go test -c -vet=all` operation, then runs package binaries in configurable lanes. Container `/tmp`
+is tmpfs by default. Set `QC_MEM_MB` to change the memory limit (default half
+the detected RAM), `QC_TMPFS_MB` to change scratch (`0` disables tmpfs), and
+`QC_CACHE` to change the module/build cache (default `../.build-cache`).
+The `internal/server` tests use private `t.TempDir()` databases and `httptest`
+ports. Serial tests have specific constraints. `TestAdminHash` and
+`TestSDKCancelAndDNT` use process-wide environment variables. `TestRetryAfterDefersNextReport`
+also sets `DO_NOT_TRACK`. `TestPythonSDKInterop` coordinates with an external
+Python process through a port and marker file. `TestProofCalibration` measures
+proof solving time and runs alone so other tests do not distort the sample.
+Other protocol and SDK tests use per-test scratch and can run concurrently.
 `scripts/selftest` checks the runner itself offline. Load and calibration
 tests stay skipped unless `QUOLLCALL_LOAD=1` or `QUOLLCALL_CALIBRATE=1`.
 

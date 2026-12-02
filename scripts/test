@@ -10,7 +10,8 @@
 #   scripts/test --prune --keep N  delete all but the newest N runs
 #
 # Env: QC_LOGS (run root, default dist/test-runs), QC_TIMEOUT (seconds, 600),
-# QC_ENGINE (auto|local|docker), QC_RACE=1, QC_RUN (run to read for --full).
+# QC_ENGINE (auto|local|docker), QC_RACE=1, QC_PACKAGE (Go package pattern),
+# QC_RUN (run to read for --full). See README for resource overrides.
 #
 # Protocol: the test binaries print "##QC ..." records (internal/testsupport).
 # This script only formats them; pass/fail comes from TEST records alone.
@@ -60,7 +61,9 @@ case $MODE in
 esac
 
 # ---- run folder --------------------------------------------------------------
+T0=$(date +%s.%N)
 mkdir -p "$LOGS" || die "cannot create $LOGS"
+LOGS=$(cd "$LOGS" && pwd -P) || die "cannot resolve log path"
 RUN=$(mktemp -d "$LOGS/run-$(date +%Y%m%d-%H%M%S-%N)-XXXXXX") || die "cannot create run folder"
 RUNID=${RUN##*/}
 mkdir "$RUN/detail" || die "cannot create detail folder"
@@ -75,80 +78,99 @@ fi
 
 # Sizing (all overridable): workers from CPU count, memory ceiling a fraction of
 # RAM, RAM-backed scratch. Detection is cheap and falls back to safe defaults.
-cpus() { getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 2; }
+cpus() { nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2; }
 WORKERS=${QC_WORKERS:-$(cpus)}
 case $WORKERS in ''|*[!0-9]*|0) WORKERS=2 ;; esac
+SHARDS=${QC_SHARDS:-$WORKERS}
+TEST_PARALLEL=${QC_TEST_PARALLEL:-$WORKERS}
+for value in "$TIMEOUT" "$WORKERS" "$SHARDS" "$TEST_PARALLEL"; do
+  [[ $value =~ ^[1-9][0-9]*$ ]] || die "timeout and worker counts must be positive integers"
+done
 RAM_KB=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null); case $RAM_KB in ''|*[!0-9]*) RAM_KB=0 ;; esac
 if [ "$RAM_KB" -gt 0 ]; then MEM_MB=${QC_MEM_MB:-$((RAM_KB / 1024 / 2))}; else MEM_MB=${QC_MEM_MB:-2048}; fi
+[[ $MEM_MB =~ ^[1-9][0-9]*$ ]] || die "QC_MEM_MB must be a positive integer"
 TMPFS_MB=${QC_TMPFS_MB:-$(( MEM_MB / 8 > 1024 ? 1024 : MEM_MB / 8 ))}   # 0 disables RAM scratch
+[[ $TMPFS_MB =~ ^(0|[1-9][0-9]*)$ ]] || die "QC_TMPFS_MB must be a nonnegative integer"
 # ---- ENGINE STEP BEGIN (the only part that executes tests) -------------------
 # Must leave: $RAW (complete unfiltered output), $PKGS (packages with tests),
 # and set ENGINE_RC (go test exit code, 124 on timeout).
-relpkg() { local m; m=$(awk '/^module /{print $2; exit}' "$ROOT/go.mod"); sed "s#^$m/##; s#^$m\$#.#"; }
-LIST_FMT='{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}} {{.Dir}}{{end}}'
-# Runs inside the engine (container or local). Test binaries are built with
-# `go test -c` (the link is skipped when sources are unchanged), vetted per
-# package in parallel with the build, then run concurrently; their output is
-# concatenated in package order. A package that fails to build or vet never
-# starts, so it has no PKG record and is reported as a TEST CRASH.
-INNER='
-OUT=$1; LIST_FMT=$2; shift 2
-BIN=$(go env GOCACHE)/qcbin; mkdir -p "$BIN"
-go list -f "$LIST_FMT" ./... 2>/dev/null | grep . >"$OUT/packages.full"
-i=0
-while read -r ip dir; do
-  i=$((i+1)); n=$(printf %03d $i)
-  ( bf="$BIN/$(echo "$ip" | tr "/." "__").test"
-    ( cd "$dir" && go test -c $QC_BUILD_FLAGS -o "$bf" . ) >"$OUT/p$n.build" 2>&1; b=$?
-    ( cd "$dir" && go vet . ) >"$OUT/p$n.vet" 2>&1; v=$?
-    if [ $b -ne 0 ] || [ $v -ne 0 ]; then
-      rel=${dir#"$(pwd)"/}; [ "$rel" != "$(pwd)" ] || rel=.
-      { printf "##QC TEST CRASH %s -\n" "$rel"; cat "$OUT/p$n.build" "$OUT/p$n.vet"; } >"$OUT/p$n.out"; echo 1 >"$OUT/p$n.rc"
-    else
-      ( cd "$dir" && "$bf" -test.v=true -test.count=1 -test.parallel="$QC_WORKERS" -test.timeout="${QC_TIMEOUT}s" -test.paniconexit0 ${QC_RUN_RE:+-test.run="$QC_RUN_RE"} ) >"$OUT/p$n.out" 2>&1
-      echo $? >"$OUT/p$n.rc"
-    fi ) &
-done <"$OUT/packages.full"
-wait
-rc=0; for f in "$OUT"/p*.out; do cat "$f"; done
-for f in "$OUT"/p*.rc; do r=$(cat "$f"); [ "$r" -gt "$rc" ] && rc=$r; done
-rm -f "$OUT"/p*.out "$OUT"/p*.rc "$OUT"/p*.build "$OUT"/p*.vet
-exit $rc
-'
 engine() {
-  local mode=$ENGINE
-  if [ "$mode" = auto ]; then
-    if (cd "$ROOT" && GOTOOLCHAIN=local go list ./... >/dev/null 2>&1); then mode=local; else mode=docker; fi
+  EFFECTIVE_ENGINE=$ENGINE
+  if [ "$EFFECTIVE_ENGINE" = auto ]; then
+    local local_go minimum
+    local_go=$(cd "$ROOT" && GOTOOLCHAIN=local go version 2>/dev/null | awk '{sub(/^go/,"",$3); print $3}')
+    minimum=$(awk '/^go / {print $2; exit}' "$ROOT/go.mod")
+    if [ -n "$local_go" ] && [ "$(printf '%s\n' "$minimum" "$local_go" | sort -V | head -1)" = "$minimum" ]; then
+      EFFECTIVE_ENGINE=local
+    else
+      EFFECTIVE_ENGINE=docker
+    fi
   fi
-  local bflags=""; [ "${QC_RACE:-0}" = 1 ] && bflags="-race"
-  if [ "$mode" = local ]; then
-    (cd "$ROOT" && GOTOOLCHAIN=local QC_BUILD_FLAGS=$bflags QC_WORKERS=$WORKERS QC_TIMEOUT=$TIMEOUT QC_RUN_RE=$RUN_RE GOMAXPROCS=$WORKERS \
-      timeout "$TIMEOUT" sh -c "$INNER" sh "$RUN" "$LIST_FMT" >"$RAW" 2>&1)
-    ENGINE_RC=$?
-  else
-    local cache=${QC_CACHE:-$ROOT/../.build-cache}
-    [ -w "$cache" ] || cache=$LOGS/cache
-    mkdir -p "$cache/gopath" "$cache/build"
-    local cn=qc-$RUNID tmp=()
-    [ "$TMPFS_MB" -gt 0 ] && tmp=(--tmpfs "/tmp:rw,exec,nosuid,size=${TMPFS_MB}m,uid=$(id -u),gid=$(id -g),mode=1777")
-    timeout "$TIMEOUT" docker run --rm --name "$cn" --network none -u "$(id -u):$(id -g)" -e HOME=/tmp \
-      -e GOPATH=/gp -e GOMODCACHE=/gp/pkg/mod -e GOCACHE=/gc -e GOPROXY=off -e GOFLAGS=-buildvcs=false \
-      -e QC_BUILD_FLAGS="$bflags" -e QC_WORKERS="$WORKERS" -e QC_TIMEOUT="$TIMEOUT" -e QC_RUN_RE="$RUN_RE" \
-      --memory "${MEM_MB}m" --cpus "$WORKERS" -e GOMAXPROCS="$WORKERS" -v "$ROOT:/src" -w /src \
-      -v "$cache/gopath:/gp" -v "$cache/build:/gc" "${tmp[@]}" -v "$RUN:/out" "$IMAGE" \
-      sh -c "$INNER" sh /out "$LIST_FMT" >"$RAW" 2>&1
-    ENGINE_RC=$?
-    docker rm -f "$cn" >/dev/null 2>&1
+  local cache=${QC_CACHE:-$ROOT/../.build-cache}
+  local -a opts=()
+  if ! mkdir -p "$cache/gopath" "$cache/build" 2>/dev/null; then
+    [ -z "${QC_CACHE:-}" ] || die "cannot create Go caches in $cache"
+    cache=$LOGS/cache
+    mkdir -p "$cache/gopath" "$cache/build" || die "cannot create Go caches"
   fi
-  awk '{print $1}' "$RUN/packages.full" 2>/dev/null | relpkg >"$PKGS"; rm -f "$RUN/packages.full"
+  cache=$(cd "$cache" && pwd -P) || die "cannot resolve Go cache"
+  export QC_SHARDS=$SHARDS QC_TEST_PARALLEL=$TEST_PARALLEL
+  export QC_TIMEOUT=$TIMEOUT QC_RUN_RE=$RUN_RE
+  export GOMAXPROCS=$WORKERS
+  case $EFFECTIVE_ENGINE in
+    local)
+      (cd "$ROOT" && GOTOOLCHAIN=local GOCACHE="$cache/build" GOPATH="$cache/gopath" \
+        timeout -k 5 "$TIMEOUT" scripts/test-engine "$RUN") >"$RUN/engine.log" 2>&1
+      ENGINE_RC=$?
+      ;;
+    docker)
+      local cn=qc-$RUNID
+      [ "$TMPFS_MB" -gt 0 ] && opts=(--tmpfs "/tmp:rw,exec,nosuid,size=${TMPFS_MB}m,uid=$(id -u),gid=$(id -g),mode=1777")
+      timeout -k 5 "$TIMEOUT" docker run --rm --name "$cn" --pull never --network none \
+        -u "$(id -u):$(id -g)" -e HOME=/tmp -e GOTOOLCHAIN=local \
+        -e GOPATH=/gp -e GOMODCACHE=/gp/pkg/mod -e GOCACHE=/gc -e GOPROXY=off -e GOFLAGS=-buildvcs=false \
+        -e QC_SHARDS -e QC_TEST_PARALLEL -e QC_TIMEOUT -e QC_RUN_RE -e QC_RACE -e QC_PACKAGE \
+        -e QUOLLCALL_LOAD -e QUOLLCALL_CALIBRATE \
+        --memory "${MEM_MB}m" --cpus "$WORKERS" -e GOMAXPROCS -v "$ROOT:/src:ro" -w /src \
+        -v "$cache/gopath:/gp" -v "$cache/build:/gc" "${opts[@]}" -v "$RUN:/out" "$IMAGE" \
+        scripts/test-engine /out >"$RUN/engine.log" 2>&1
+      ENGINE_RC=$?
+      if [ "$ENGINE_RC" = 124 ] || [ "$ENGINE_RC" = 137 ]; then
+        docker rm -f "$cn" >/dev/null 2>&1
+      fi
+      ;;
+    *) die "unknown engine $EFFECTIVE_ENGINE" ;;
+  esac
+  # Assemble after the engine exits, including any logs it wrote before a kill.
+  {
+    cat "$RUN/engine.log"
+    [ ! -f "$RUN/build.log" ] || cat "$RUN/build.log"
+    if [ -f "$PKGS" ]; then
+      local n=0 pkg
+      while IFS= read -r pkg; do
+        ((n+=1))
+        [ ! -f "$RUN/package-$n.log" ] || cat "$RUN/package-$n.log"
+      done <"$PKGS"
+    fi
+  } >"$RAW"
 }
 # ---- ENGINE STEP END ---------------------------------------------------------
 
-T0=$(date +%s.%N)
+SHA=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo none)
+BR=$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo none)
+DIRTY=$(git -C "$ROOT" status --porcelain 2>/dev/null | grep -vc '^$' || true)
 ENGINE_RC=0
+EFFECTIVE_ENGINE=$ENGINE
 engine
 T1=$(date +%s.%N)
-ELAPSED=$(awk -v a="$T0" -v b="$T1" 'BEGIN{printf "%.1f", b-a}')
+ELAPSED=$(awk -v a="$T0" -v b="$T1" 'BEGIN{printf "%.3f", b-a}')
+{
+  printf 'relative_s\tphase\tdetail\n'
+  if [ -s "$RUN/phases.raw" ]; then
+    sort -n "$RUN/phases.raw" | awk -F'\t' -v t="$T0" '{printf "%.3f\t%s\t%s\n",$1-t,$2,$3}'
+  fi
+  printf '%s\tengine_end\t%s\n' "$ELAPSED" "$ENGINE_RC"
+} >"$RUN/phases.tsv"
 
 # ---- format: one pass over raw.log ----------------------------------------------
 # tests.txt columns: status<TAB>id<TAB>ms<TAB>source (source = file:line or -)
@@ -185,9 +207,9 @@ BEGIN { mkdir(run "/detail/_packages") }
 /^##QC / {
   rec=substr($0,6); split(rec, f, " ")
   k=f[1]
-  if (k=="PKG") { close_open("next package"); curpkg=f[2]; seen[curpkg]=1; next }
+  if (k=="PKG") { close_open("next package"); curpkg=f[2]; seen[curpkg]=1; print rec >> pkglog(curpkg); next }
   if (k=="TEST" && f[2]=="CRASH") {
-    close_open("load failure"); curpkg=f[3]; loadfailed[curpkg]=1; next
+    close_open("load failure"); curpkg=f[3]; loadfailed[curpkg]=1; print rec >> pkglog(curpkg); next
   }
   if (k=="BEGIN") { cur=f[2]; curfile[cur]=f[3]; ensure(cur); began[cur]=1; print "BEGIN " cur > logf(cur); done[cur]=0; srcs[cur]=""; next }
   if (k=="TEST") {
@@ -275,6 +297,7 @@ END {
   for (p in mismatch) print "mismatch" > (run "/mismatch.flag")
 }
 ' "$RAW" 2>"$RUN/format.err"
+FORMAT_RC=$?
 : >>"$RUN/tests.txt"; : >>"$RUN/failures.txt"
 
 # counts
@@ -284,17 +307,23 @@ P=${C_pass:-0}; F=${C_fail:-0}; E=${C_error:-0}; S=${C_skip:-0}; C=${C_crash:-0}
 if [ -e "$RUN/mismatch.flag" ]; then echo "COUNT MISMATCH: SUMMARY record count differs from shell count (see failures.txt)" >>"$RUN/failures.txt"; fi
 TIMED_OUT=0; [ "$ENGINE_RC" = 124 ] && TIMED_OUT=1
 TOTAL=$((P+F+E+S+C))
-if [ $((F+E+C)) -eq 0 ] && [ ! -e "$RUN/mismatch.flag" ] && [ "$TIMED_OUT" = 0 ] && [ "$TOTAL" -gt 0 ] && [ "$ENGINE_RC" = 0 ]; then STATUS=PASS; else STATUS=FAIL; fi
+if [ $((F+E+C)) -eq 0 ] && [ ! -e "$RUN/mismatch.flag" ] && [ "$TIMED_OUT" = 0 ] && [ "$TOTAL" -gt 0 ] && [ "$ENGINE_RC" = 0 ] && [ "$FORMAT_RC" = 0 ]; then STATUS=PASS; else STATUS=FAIL; fi
 [ "$TOTAL" -eq 0 ] && : >"$RUN/.empty"
 
 # meta + ledger
-SHA=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo none)
-BR=$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo none)
-DIRTY=$(git -C "$ROOT" status --porcelain 2>/dev/null | grep -vc '^$' || true)
+COMMAND=scripts/test
+[ -z "$FILTER" ] || printf -v COMMAND '%s %q' "$COMMAND" "$FILTER"
+[ -z "$EXACT" ] || printf -v COMMAND '%s --exact %q' "$COMMAND" "$EXACT"
 {
+  echo "command=$COMMAND"
   echo "run_id=$RUNID"; echo "date=$(date -Is)"; echo "git_sha=$SHA"; echo "git_branch=$BR"; echo "git_dirty_files=$DIRTY"
-  echo "filter=${RUN_RE:-<all>}"; echo "engine=$ENGINE"; echo "engine_exit=$ENGINE_RC"; echo "timeout_s=$TIMEOUT"
+  echo "filter=${RUN_RE:-<all>}"; echo "package=${QC_PACKAGE:-./...}"; echo "engine=$EFFECTIVE_ENGINE"; echo "image=$IMAGE"; echo "race=${QC_RACE:-0}"; echo "engine_exit=$ENGINE_RC"; echo "format_exit=$FORMAT_RC"; echo "timeout_s=$TIMEOUT"
   echo "timed_out=$TIMED_OUT"; echo "elapsed_s=$ELAPSED"; echo "cpus=$(cpus)"; echo "workers=$WORKERS"; echo "mem_mb=$MEM_MB"; echo "tmpfs_mb=$TMPFS_MB"
+  echo "ram_kb=$RAM_KB"; echo "shards=$SHARDS"; echo "test_parallel=$TEST_PARALLEL"
+  echo "host=$(uname -srmo 2>/dev/null || echo unknown)"
+  echo "disk=$(df -Pk "$ROOT" 2>/dev/null | tail -n 1 | awk '{print "size_kb="$2 ",available_kb="$4}')"
+  echo "docker_version=$(docker version --format '{{.Server.Version}}' 2>/dev/null || echo unavailable)"
+  echo "toolchain=$(cat "$RUN/toolchain.txt" 2>/dev/null)"
   echo "status=$STATUS"
 } >"$RUN/meta.txt"
 [ -s "$LOGS/history.tsv" ] || printf 'run_id\tgit_sha\tdirty\tstatus\tpass\tfail\terror\tskip\tcrash\telapsed_s\tfilter\n' >>"$LOGS/history.tsv"
@@ -304,6 +333,7 @@ printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$RUNID" "$SHA" "$DIRTY" "
 {
   echo "$STATUS  pass=$P fail=$F error=$E skip=$S crash=$C  elapsed=${ELAPSED}s"
   [ -e "$RUN/mismatch.flag" ] && echo "COUNT MISMATCH: all counts are unreliable"
+  [ "$FORMAT_RC" -ne 0 ] && echo "FORMAT ERROR: see format.err"
   [ "$TIMED_OUT" = 1 ] && echo "TIMEOUT after ${TIMEOUT}s: engine was killed"
   [ "$TOTAL" -eq 0 ] && echo "no test records were produced (engine exit $ENGINE_RC); see raw.log"
   if [ -s "$RUN/failures.txt" ]; then
@@ -312,6 +342,7 @@ printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$RUNID" "$SHA" "$DIRTY" "
   fi
   echo "run: $RUN"
 } >"$RUN/summary.txt"
-ln -sfn "$RUNID" "$LOGS/latest"
+printf '%s\tformat_end\t%s\n' "$(awk -v a="$T0" -v b="$(date +%s.%N)" 'BEGIN{printf "%.3f", b-a}')" "$FORMAT_RC" >>"$RUN/phases.tsv"
+ln -s "$RUNID" "$LOGS/.latest-$RUNID" && mv -Tf "$LOGS/.latest-$RUNID" "$LOGS/latest"
 cat "$RUN/summary.txt"
 [ "$STATUS" = PASS ]

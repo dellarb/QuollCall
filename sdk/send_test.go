@@ -7,19 +7,22 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dellarb/quollcall/protocol"
 )
 
 func TestRejectRedirectAndProofCeiling(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	zero := 0
 	var leaked atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { leaked.Add(1) }))
@@ -53,43 +56,97 @@ func TestRejectRedirectAndProofCeiling(t *testing.T) {
 func TestRetryAfterDefersNextReport(t *testing.T) {
 	begin(t)
 	t.Setenv("DO_NOT_TRACK", "")
+	synctest.Test(t, checkRetryAfterDefersNextReport)
+}
+
+func checkRetryAfterDefersNextReport(t *testing.T) {
 	zero := 0
 	var calls atomic.Int32
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		w.Header().Set("Retry-After", "120")
 		w.WriteHeader(429)
 		w.Write([]byte(`{"code":"rate_limited"}`))
 	}))
+	// The normal HTTP transport and server still exchange real HTTP messages.
+	// net.Pipe lets synctest advance time once both sides are waiting.
+	listener := &pipeListener{addr: s.Listener.Addr(), incoming: make(chan net.Conn), done: make(chan struct{})}
+	if err := s.Listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s.Listener = listener
+	s.Start()
 	defer s.Close()
 	dir := t.TempDir()
+	// The fake clock predates the real process start used by the uptime field.
 	c, err := New(Config{ServerURL: s.URL, AllowLocalHTTP: true, Product: "sample", Version: "1", DataDir: dir,
-		Difficulty: &zero, Interval: time.Second})
+		Difficulty: &zero, Interval: time.Second, ExcludeUptime: true})
 	if err != nil {
 		t.Fatal(err)
 	}
+	transport := c.http.Transport.(*http.Transport)
+	transport.DialContext = listener.dial
+	defer transport.CloseIdleConnections()
 	start := time.Now()
 	c.SetConsent(1, 1)
 	c.Start()
 	defer c.Stop()
 	var state scheduleState
-	for deadline := time.Now().Add(5 * time.Second); state.NotBefore.IsZero() && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
-		readState(filepath.Join(dir, "quollcall", "sample", "schedule.json"), &state)
-	}
+	synctest.Wait()
+	readState(filepath.Join(dir, "quollcall", "sample", "schedule.json"), &state)
 	if state.NotBefore.Before(start.Add(110 * time.Second)) {
 		t.Fatalf("not_before %v ignores Retry-After", state.NotBefore)
 	}
-	time.Sleep(1500 * time.Millisecond)
+	<-time.After(1500 * time.Millisecond)
+	synctest.Wait()
 	if n := calls.Load(); n != 1 {
 		t.Fatalf("client sent %d requests despite Retry-After", n)
+	}
+}
+
+type pipeListener struct {
+	addr     net.Addr
+	incoming chan net.Conn
+	done     chan struct{}
+	once     sync.Once
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.incoming:
+		return conn, nil
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Addr() net.Addr { return l.addr }
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return nil
+}
+
+func (l *pipeListener) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	client, server := net.Pipe()
+	select {
+	case l.incoming <- server:
+		return client, nil
+	case <-ctx.Done():
+		client.Close()
+		server.Close()
+		return nil, ctx.Err()
+	case <-l.done:
+		client.Close()
+		server.Close()
+		return nil, net.ErrClosed
 	}
 }
 
 // The largest payloads the protocol accepts must fit in a request body with
 // the longest product and version names, so size never fails after proof work.
 func TestLargestPayloadsFit(t *testing.T) {
-	begin(t)
+	beginParallel(t)
 	var calls atomic.Int32
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)

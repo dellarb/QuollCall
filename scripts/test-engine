@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Runs inside the selected engine. Each package owns its output and working
+# scratch so the outer runner can recover partial output after a timeout.
+set -u
+out=$1
+phase() { printf '%s\t%s\t%s\n' "$(date +%s.%N)" "$1" "${2:--}" >> "$out/phases.raw"; }
+
+package_pattern=${QC_PACKAGE:-./...}
+discover() {
+  phase discover_start
+  go version >"$out/toolchain.txt" 2>&1
+  go list -find -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{"\t"}}{{.Dir}}{{end}}' "$package_pattern" >"$out/discover.log" 2>&1
+  local status=$?
+  phase discover_end "$status"
+  if [ "$status" -ne 0 ]; then
+    printf '##QC TEST CRASH _engine -\n'
+    cat "$out/discover.log"
+    return "$status"
+  fi
+  module=$(awk '/^module / {print $2; exit}' go.mod)
+  awk -F'\t' -v m="$module" '
+    NF==2 {
+      p=$1; if (p==m) p="."; else if (index(p,m "/")==1) p=substr(p,length(m)+2)
+      print p "\t" $1 "\t" $2
+    }
+  ' "$out/discover.log" >"$out/manifest.tsv"
+  cut -f1 "$out/manifest.tsv" >"$out/packages.txt"
+  [ -s "$out/manifest.tsv" ] || exit 1
+}
+discover &
+discover_pid=$!
+scratch=$(mktemp -d) || exit 1
+trap 'rm -rf -- "$scratch"' EXIT
+mkdir "$scratch/bin"
+build_flags=()
+[ "${QC_RACE:-0}" = 1 ] && build_flags+=(-race)
+phase build_start
+go test -trimpath -c -vet=all -o "$scratch/bin/" "${build_flags[@]}" "$package_pattern" >"$out/build.log" 2>&1
+build_rc=$?
+phase build_end "$build_rc"
+wait "$discover_pid" || exit $?
+
+run_shard() {
+  local lane=$1 n=0 pkg ip dir bin status tmp
+  while IFS=$'\t' read -r pkg ip dir; do
+    ((n+=1))
+    [ "$(((n-1)%shards+1))" -eq "$lane" ] || continue
+    bin=$scratch/bin/${ip##*/}.test
+    phase package_start "$pkg"
+    if [ ! -x "$bin" ]; then
+      {
+        printf '##QC TEST CRASH %s -\n' "$pkg"
+        awk -v p="$ip" '
+          /^# / {active=($2==p)}
+          active
+        ' "$out/build.log"
+      } >"$out/package-$n.log"
+      status=1
+    else
+      tmp=$scratch/tmp-$n
+      mkdir "$tmp"
+      (
+        cd "$dir" || exit 1
+        TMPDIR=$tmp "$bin" -test.v=true -test.count=1 -test.parallel="$QC_TEST_PARALLEL" \
+          -test.timeout="${QC_TIMEOUT}s" -test.paniconexit0 ${QC_RUN_RE:+-test.run="$QC_RUN_RE"}
+      ) >"$out/package-$n.log" 2>&1
+      status=$?
+    fi
+    printf '%s\n' "$status" >"$out/package-$n.rc"
+    phase package_end "$pkg"
+  done <"$out/manifest.tsv"
+}
+
+shards=$QC_SHARDS
+count=$(wc -l <"$out/manifest.tsv")
+[ "$shards" -le "$count" ] || shards=$count
+phase test_start "$shards"
+for ((lane=1; lane<=shards; lane++)); do run_shard "$lane" & done
+wait
+phase test_end
+rc=$build_rc
+for ((n=1; n<=count; n++)); do
+  read -r status <"$out/package-$n.rc" || status=1
+  [ "$status" -le "$rc" ] || rc=$status
+done
+if [ "$build_rc" -ne 0 ] && ! grep -ql '^##QC TEST CRASH ' "$out"/package-*.log; then
+  printf '##QC TEST CRASH _build -\n'
+fi
+exit "$rc"
