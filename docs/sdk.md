@@ -77,3 +77,14 @@ For Tiller Router or Mammoth Mail, create a product in the private dashboard,
 set the matching slug and pass app-owned consent and stable counters to these
 same hooks. The standalone module in `examples/consumer` exercises the SDK
 without importing server code.
+
+## Python SDK
+
+`sdk-python/` is a native Python 3.10+ client with the same protocol, consent
+rules, identity files and scheduling as the Go SDK (see
+[sdk-python/README.md](../sdk-python/README.md)). It shares the identity
+directory format, so an application can move between SDKs without a new
+installation identity. Differences: Python cannot interrupt a running provider
+callback or a pending connect (up to 5 s), proxy variables are ignored, and
+the proof of work is slower (about 6 s on average at difficulty 22), computed
+once per installation. The `origin` setting has no default.

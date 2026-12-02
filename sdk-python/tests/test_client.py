@@ -1,0 +1,367 @@
+# SPDX-License-Identifier: MIT
+import json
+import os
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from quollcall import (BusyError, CancelledError, Client, Config, ConfigError, DeliveryUncertainError, DifficultyError,
+                       Feedback, PayloadError, ResponseError, identity)
+from conftest import wait_for
+
+
+def qdir(tmp_path, product="sample"):
+    return tmp_path / "quollcall" / product
+
+
+def test_config_validation(tmp_path):
+    base = dict(product="p", version="1", origin="https://c.example.com", data_dir=tmp_path)
+    Client(Config(**base))
+    Client(Config(**{**base, "origin": "https://c.example.com/"}))
+    bad = [
+        {"origin": ""}, {"origin": "http://c.example.com"}, {"origin": "http://127.0.0.1:1"},  # http needs opt-in
+        {"origin": "http://c.example.com", "allow_local_http": True}, {"origin": "https://u:p@c.example.com"},
+        {"origin": "https://c.example.com/x"}, {"origin": "https://c.example.com?x=1"}, {"origin": "https://c.example.com#f"},
+        {"origin": "ftp://c.example.com"}, {"product": "Bad"}, {"version": ""}, {"environment": "A B"},
+        {"deployment": "A B"}, {"data_dir": ""}, {"interval": 0.5}, {"interval": 31 * 86400}, {"interval": True},
+        {"difficulty": 27}, {"difficulty": -1}, {"difficulty": 24, "max_difficulty": 23}, {"max_difficulty": 27},
+        {"proof_timeout": 0}, {"proof_timeout": 121}, {"max_proof_hashes": (1 << 29) + 1},
+    ]
+    for override in bad:
+        with pytest.raises(ConfigError):
+            Client(Config(**{**base, **override}))
+    Client(Config(**{**base, "origin": "http://127.0.0.1:9", "allow_local_http": True}))
+    Client(Config(**{**base, "origin": "http://localhost:9", "allow_local_http": True}))
+
+
+def test_no_activity_before_consent(make_client, collector, tmp_path):
+    calls = []
+    c = make_client(interval=1)
+    c.set_metrics_provider(lambda: calls.append(1) or {"a": 1})
+    c.start()
+    time.sleep(0.3)
+    c.set_consent(0, 0)
+    c.set_consent(-1, 1)  # invalid -> disabled
+    c.set_consent(True, 1)
+    time.sleep(0.1)
+    assert not collector.requests and not calls and not (tmp_path / "quollcall").exists()
+    assert c.preview_telemetry(1, 1, {"a": 1})["metrics"] == {"a": 1}
+    assert not (tmp_path / "quollcall").exists() and not calls
+
+
+def test_opt_in_reports_once_with_provider_data(make_client, collector, tmp_path):
+    c = make_client(deployment="docker", exclude_platform=False, exclude_uptime=False)
+    c.set_metrics_provider(lambda: {"requests_total": 3, "flag": True})
+    c.set_errors_provider(lambda: {"timeout": 2})
+    c.set_consent(level=2, policy_version=5)
+    c.start()
+    assert wait_for(lambda: collector.requests)
+    time.sleep(0.2)
+    assert len(collector.requests) == 1
+    r = collector.requests[0]
+    data = r["env"]["data"]
+    assert r["path"] == "/v1/telemetry" and r["env"]["product"] == "sample" and r["env"]["version"] == "1.0"
+    assert data["consent_level"] == 2 and data["consent_version"] == 5 and data["deployment"] == "docker"
+    assert data["metrics"] == {"requests_total": 3, "flag": True} and data["errors"] == {"timeout": 2}
+    assert data["environment"] == "self-hosted" and "/" in data["platform"] and data["uptime_seconds"] >= 0
+    assert len(data["session_id"]) == 32 and data["session_id"] != "0" * 32
+    for banned in ("host", "hostname", "ip"):
+        assert banned not in data
+    # state files exist with private modes
+    assert oct(os.stat(qdir(tmp_path) / "identity").st_mode & 0o777) == "0o600"
+    sched = json.loads((qdir(tmp_path) / "schedule.json").read_text())
+    assert sched["version"] == "1.0" and "not_before" not in sched
+
+
+def test_exclusions(make_client, collector):
+    c = make_client()
+    c.set_consent(1, 1)
+    c.start()
+    assert wait_for(lambda: collector.requests)
+    data = collector.requests[0]["env"]["data"]
+    assert "platform" not in data and "uptime_seconds" not in data
+
+
+def test_do_not_track_overrides_consent(make_client, collector, tmp_path, monkeypatch):
+    for value in ("1", "true", "TRUE", " 1 "):
+        monkeypatch.setenv("DO_NOT_TRACK", value)
+        c = make_client()
+        c.set_consent(1, 1)
+        c.start()
+        time.sleep(0.2)
+        c.stop()
+        assert not collector.requests and not (tmp_path / "quollcall").exists()
+    monkeypatch.setenv("DO_NOT_TRACK", "0")
+    c = make_client()
+    c.set_consent(1, 1)
+    c.start()
+    assert wait_for(lambda: collector.requests)
+
+
+def test_withdrawal_aborts_in_flight_request(make_client, collector):
+    collector.delay = 3
+    c = make_client()
+    c.set_consent(1, 1)
+    c.start()
+    assert collector.arrived.wait(5)
+    began = time.monotonic()
+    c.set_consent(0, 0)
+    c.stop(timeout=3)
+    assert time.monotonic() - began < 1.5
+    time.sleep(0.2)
+    assert len(collector.requests) == 1  # no retry after withdrawal
+
+
+def test_withdrawal_during_provider_discards_result(make_client, collector):
+    release, entered = threading.Event(), threading.Event()
+
+    def provider():
+        entered.set()
+        release.wait(5)
+        return {"a": 1}
+
+    c = make_client()
+    c.set_metrics_provider(provider)
+    c.set_consent(1, 1)
+    c.start()
+    assert entered.wait(5)
+    c.set_consent(0, 0)
+    release.set()
+    c.stop(timeout=3)
+    assert not collector.requests
+
+
+def test_provider_exception_skips_report_and_worker_survives(make_client, collector):
+    n = []
+
+    def provider():
+        n.append(1)
+        if len(n) == 1:
+            raise RuntimeError("secret detail")
+        return {"a": 1}
+
+    c = make_client(interval=1)
+    c.set_metrics_provider(provider)
+    c.set_consent(1, 1)
+    c.start()
+    assert wait_for(lambda: len(n) >= 1)
+    assert not collector.requests
+    c.set_consent(2, 1)  # re-consent forces an immediate attempt
+    assert wait_for(lambda: collector.requests)
+
+
+def test_start_stop_idempotent_and_context_manager(make_client):
+    c = make_client()
+    c.stop()
+    c.start()
+    c.start()
+    c.stop()
+    c.stop()
+    c.start()
+    c.stop()
+    with make_client() as c2:
+        assert c2._worker is not None
+    assert c2._worker is None
+
+
+def test_restart_guard_and_version_change(make_client, collector):
+    c = make_client(interval=3600)
+    c.set_consent(1, 1)
+    c.start()
+    assert wait_for(lambda: collector.requests)
+    c.stop()
+    # same version restarts within the guard window: coalesced
+    c2 = make_client(interval=3600)
+    c2.set_consent(1, 1)
+    c2.start()
+    time.sleep(0.4)
+    c2.stop()
+    assert len(collector.requests) == 1
+    # a new version reports immediately
+    c3 = make_client(interval=3600, version="2.0")
+    c3.set_consent(1, 1)
+    c3.start()
+    # version change does not bypass the guard in Go either unless attempted version differs
+    assert wait_for(lambda: len(collector.requests) == 2)
+    assert collector.requests[1]["env"]["version"] == "2.0"
+
+
+def test_periodic_reports_with_same_identity_and_session(make_client, collector):
+    c = make_client(interval=1)
+    c.set_consent(1, 1)
+    c.start()
+    assert wait_for(lambda: len(collector.requests) >= 2, 8)
+    a, b = collector.requests[:2]
+    assert a["env"]["public_key"] == b["env"]["public_key"]
+    assert a["env"]["data"]["session_id"] == b["env"]["data"]["session_id"]
+    assert a["env"]["submission_id"] != b["env"]["submission_id"]
+
+
+def test_retry_keeps_identical_signed_bytes(make_client, collector):
+    collector.script = [(503, {}, '{"code":"unavailable"}'), (201, {}, '{"status":"accepted"}')]
+    c = make_client()
+    c.send_feedback(Feedback(message="hello", type="bug", subject="s"))
+    assert len(collector.requests) == 2
+    assert collector.requests[0]["body"] == collector.requests[1]["body"]
+    assert collector.requests[0]["sig"] == collector.requests[1]["sig"]
+    assert collector.requests[0]["env"]["data"] == {"type": "bug", "subject": "s", "message": "hello"}
+
+
+def test_retry_gives_up_after_three_attempts(make_client, collector):
+    collector.script = [(503, {}, '{"code":"unavailable"}')] * 3
+    c = make_client()
+    with pytest.raises(ResponseError) as e:
+        c.send_feedback(Feedback(message="hello"))
+    assert e.value.status == 503 and e.value.code == "unavailable" and len(collector.requests) == 3
+
+
+def test_definitive_errors_do_not_retry(make_client, collector):
+    for status, code in ((400, "invalid_payload"), (401, "invalid_signature"), (403, "blocked"), (409, "submission_conflict")):
+        collector.requests.clear()
+        collector.script = [(status, {}, json.dumps({"code": code}))]
+        with pytest.raises(ResponseError) as e:
+            make_client().send_feedback(Feedback(message="hello"))
+        assert e.value.status == status and e.value.code == code and len(collector.requests) == 1
+
+
+def test_malformed_success_is_uncertain(make_client, collector):
+    collector.script = [(201, {}, "nope")] * 3
+    with pytest.raises(DeliveryUncertainError):
+        make_client().send_feedback(Feedback(message="hello"))
+
+
+def test_unreachable_collector_is_uncertain(make_client, collector):
+    c = make_client(origin="http://127.0.0.1:1")
+    with pytest.raises(DeliveryUncertainError):
+        c.send_feedback(Feedback(message="hello"), timeout=5)
+
+
+def test_insufficient_proof_adjusts_once(make_client, collector, tmp_path):
+    collector.required = 6
+    c = make_client(max_difficulty=10)
+    c.send_feedback(Feedback(message="hello"))
+    assert len(collector.requests) == 2 and collector.requests[1]["bits"] >= 6
+    assert collector.requests[0]["env"]["submission_id"] != collector.requests[1]["env"]["submission_id"]
+    saved = json.loads((qdir(tmp_path) / "proof.json").read_text())
+    assert saved["nonce"] == int(collector.requests[1]["env"]["proof"])
+
+
+def test_insufficient_proof_above_local_ceiling(make_client, collector):
+    collector.script = [(422, {}, '{"code":"insufficient_proof","required_difficulty":255}')]
+    with pytest.raises(DifficultyError):
+        make_client().send_feedback(Feedback(message="hello"))
+    collector.script = [(422, {}, '{"code":"insufficient_proof"}')]
+    with pytest.raises(DifficultyError):
+        make_client().send_feedback(Feedback(message="hello"))
+    assert len(collector.requests) == 2
+
+
+def test_redirect_not_followed(make_client, collector):
+    hits = []
+    target = Collector_target(hits)
+    collector.script = [(307, {"Location": target.origin + "/x"}, "")]
+    with pytest.raises(ResponseError) as e:
+        make_client().send_feedback(Feedback(message="hello"))
+    assert e.value.status == 307 and not hits
+    target.close()
+
+
+def Collector_target(hits):
+    from conftest import Collector
+    c = Collector()
+    c.script = []
+    orig = c.server.RequestHandlerClass.do_POST
+    c.server.RequestHandlerClass.do_POST = lambda self: (hits.append(1), orig(self))
+    return c
+
+
+def test_retry_after_persists_and_defers_next_report(make_client, collector, tmp_path):
+    collector.script = [(429, {"Retry-After": "120"}, '{"code":"rate_limited"}')]
+    c = make_client(interval=1)
+    c.set_consent(1, 1)
+    start = time.time()
+    c.start()
+    assert wait_for(lambda: (qdir(tmp_path) / "schedule.json").exists() and "not_before" in (qdir(tmp_path) / "schedule.json").read_text())
+    sched = json.loads((qdir(tmp_path) / "schedule.json").read_text())
+    assert identity.parse_time(sched["not_before"]) >= start + 110
+    time.sleep(1.5)
+    assert len(collector.requests) == 1
+
+
+def test_feedback_works_without_consent_and_does_not_enable_telemetry(make_client, collector, tmp_path):
+    calls = []
+    c = make_client()
+    c.set_metrics_provider(lambda: calls.append(1) or {})
+    c.start()
+    c.send_feedback(Feedback(message="Manual"))
+    time.sleep(0.2)
+    assert [r["path"] for r in collector.requests] == ["/v1/feedback"] and not calls
+    assert (qdir(tmp_path) / "identity").exists()
+    assert "consent_level" not in collector.requests[0]["env"]["data"]
+
+
+def test_feedback_busy(make_client, collector):
+    collector.delay = 1.5
+    c = make_client()
+    errors, threads = [], []
+
+    def go():
+        try:
+            c.send_feedback(Feedback(message="m"))
+        except BusyError:
+            errors.append(1)
+
+    for _ in range(6):
+        t = threading.Thread(target=go)
+        t.start()
+        threads.append(t)
+        time.sleep(0.05)
+    [t.join() for t in threads]
+    assert len(errors) == 2
+
+
+def test_feedback_timeout_and_validation(make_client, collector):
+    c = make_client()
+    with pytest.raises(PayloadError):
+        c.send_feedback(Feedback(message=" "))
+    assert not collector.requests and not (Path(c._directory)).exists()
+    collector.delay = 3
+    with pytest.raises(CancelledError):
+        c.send_feedback(Feedback(message="hi"), timeout=0.5)
+
+
+def test_preview_validation(make_client):
+    c = make_client(deployment="docker")
+    p = c.preview_telemetry(level=2, policy_version=1, metrics={"repositories_total": 12})
+    assert p["session_id"] == "0" * 32 and p["deployment"] == "docker" and p["metrics"] == {"repositories_total": 12}
+    with pytest.raises(PayloadError):
+        c.preview_telemetry(0, 0)
+    with pytest.raises(PayloadError):
+        c.preview_telemetry(1, 1, {"Bad": 1})
+    assert c.preview_telemetry(0, 0, validate=False)["consent_level"] == 0
+
+
+def test_interop_with_unmodified_envelope_shape(make_client, collector):
+    c = make_client()
+    c.send_feedback(Feedback(message="x"))
+    r = collector.requests[0]
+    assert "User-Agent" not in r["headers"] and r["headers"]["Content-Type"] == "application/json"
+    assert r["env"]["proof"].isdigit() and r["env"]["timestamp"].endswith("Z")
+
+
+def test_fork_child_restarts_worker(make_client, collector):
+    c = make_client()
+    c.start()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            c.set_consent(1, 1)
+            c.start()
+            ok = c._worker is not None and c._worker.pid == os.getpid()
+            c.stop()
+        finally:
+            os._exit(0 if ok else 1)
+    _, status = os.waitpid(pid, 0)
+    assert status == 0

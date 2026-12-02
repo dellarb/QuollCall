@@ -1,7 +1,7 @@
 # Privacy
 
 QuollCall collects pseudonymous telemetry from reporting installations. The
-Go SDK defaults to consent off. Until the app enables reporting there is no
+Go and Python SDKs default to consent off. Until the app enables reporting there is no
 network request, identity generation, proof calculation or automatic metric
 calculation. `DO_NOT_TRACK=1` or `true` also suppresses automatic reporting.
 Withdrawal stops future automatic work and cancels in-flight HTTP where
