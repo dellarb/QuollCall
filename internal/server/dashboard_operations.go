@@ -3,7 +3,9 @@
 package server
 
 import (
+	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,8 +15,8 @@ import (
 
 func newDestination() Destination { return Destination{Kind: "webhook", Events: []string{"feedback"}} }
 
-func subscribed(d Destination, kind string) bool {
-	return slices.Contains(d.Events, kind)
+func subscribed(events []string, kind string) bool {
+	return slices.Contains(events, kind)
 }
 
 func (a *Admin) backupSettingsUpdate(w http.ResponseWriter, r *http.Request) error {
@@ -55,6 +57,16 @@ func (a *Admin) destinationUpdate(w http.ResponseWriter, r *http.Request, p Prod
 			return err
 		}
 	}
+	readTransport(form, &d)
+	readAlertPolicy(form).apply(&d)
+	if err := a.store.saveDestination(ctx, d); err != nil {
+		return err
+	}
+	http.Redirect(w, r, back, 303)
+	return nil
+}
+
+func readTransport(form url.Values, d *Destination) {
 	d.Name, d.Kind = strings.TrimSpace(form.Get("name")), form.Get("kind")
 	if raw := strings.TrimSpace(form.Get("url")); raw != "" {
 		d.URL = raw
@@ -66,11 +78,66 @@ func (a *Admin) destinationUpdate(w http.ResponseWriter, r *http.Request, p Prod
 	}
 	d.Topic, d.Header = strings.TrimSpace(form.Get("topic")), strings.TrimSpace(form.Get("header"))
 	d.InboxID, d.Sender, d.Recipient = strings.TrimSpace(form.Get("inbox")), strings.TrimSpace(form.Get("sender")), strings.TrimSpace(form.Get("recipient"))
-	d.Events = form["event"]
-	d.IncludeMessage, d.IncludeReply, d.IncludeContext = form.Get("message") == "1", form.Get("reply") == "1", form.Get("context") == "1"
-	if err := a.store.saveDestination(ctx, d); err != nil {
+}
+
+func readAlertPolicy(form url.Values) alertPolicy {
+	return alertPolicy{
+		Events: form["event"], IncludeMessage: form.Get("message") == "1",
+		IncludeReply: form.Get("reply") == "1", IncludeContext: form.Get("context") == "1",
+	}
+}
+
+func (a *Admin) alertConnectorUpdate(w http.ResponseWriter, r *http.Request) error {
+	ctx, form := r.Context(), r.PostForm
+	var d Destination
+	if id := r.PathValue("connector"); id != "" {
+		if !protocol.ID.MatchString(id) {
+			return errInvalid
+		}
+		var err error
+		d, err = a.store.alertConnector(ctx, id)
+		if err != nil {
+			return err
+		}
+	}
+	if d.ID != "" && form.Get("op") == "delete" {
+		err := a.store.deleteAlertConnector(ctx, d.ID)
+		if errors.Is(err, errConnectorInUse) {
+			return deny(http.StatusConflict, "Products still use this connector.")
+		}
+		if err != nil {
+			return err
+		}
+	} else {
+		readTransport(form, &d)
+		if err := a.store.saveAlertConnector(ctx, d); err != nil {
+			return err
+		}
+	}
+	http.Redirect(w, r, "/system#connectors", 303)
+	return nil
+}
+
+func (a *Admin) defaultAlertConnectorUpdate(w http.ResponseWriter, r *http.Request) error {
+	id := r.PostForm.Get("connector")
+	if id != "" && !protocol.ID.MatchString(id) {
+		return errInvalid
+	}
+	err := a.store.setDefaultAlertConnector(r.Context(), id)
+	if errors.Is(err, errConnectorInUse) {
+		return deny(http.StatusConflict, "Products still use the system default connector.")
+	}
+	if err != nil {
 		return err
 	}
-	http.Redirect(w, r, back, 303)
+	http.Redirect(w, r, "/system#connectors", 303)
+	return nil
+}
+
+func (a *Admin) productConnectorUpdate(w http.ResponseWriter, r *http.Request, p Product) error {
+	if err := a.store.saveConnectorSelection(r.Context(), p.Slug, r.PostForm.Get("connector"), readAlertPolicy(r.PostForm)); err != nil {
+		return err
+	}
+	http.Redirect(w, r, "/products/"+p.Slug+"/settings#notifications", 303)
 	return nil
 }

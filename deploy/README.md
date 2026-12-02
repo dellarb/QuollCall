@@ -106,10 +106,18 @@ remain independent.
 `QUOLLCALL_LOG_LEVEL=off` is the default. `access` emits only a fixed route
 name, numeric status and timing.
 
-Add an alert destination under the product's Settings. Its URL and credential
-are write-only in the form. The URL must be HTTP(S), with HTTPS recommended
-when sending private data outside a trusted network. An administrator can
-target internal URLs for private services. Use trusted endpoints and restrict
+Add an alert destination under the product's Settings, or create a reusable
+connector under **System → Connectors**. Under **Product Settings → Alerts**,
+choose a named connector or **Use system default**. Products using the default
+follow changes to that selection. Each product sets its own events and feedback
+fields. The shared connector sends alongside any product-specific destinations.
+Existing products start with no shared connector. Before deleting a connector,
+change any products that select it by name and move the system default if any
+products follow it.
+
+The URL and credential are write-only in the form. The URL must be HTTP(S),
+with HTTPS recommended when sending private data outside a trusted network.
+An administrator can target internal URLs for private services. Use trusted endpoints and restrict
 outbound network access in your infrastructure as appropriate. QuollCall
 does not follow redirects.
 

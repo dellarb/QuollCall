@@ -60,6 +60,9 @@ type dashboardView struct {
 	Prev, Next                                 string
 	Ops                                        Operations
 	Destinations                               []Destination
+	Connectors                                 []alertConnector
+	DefaultConnector                           string
+	ConnectorSelection                         connectorSelection
 	Deliveries                                 []Delivery
 	Summaries                                  []productSummary
 	HeadlineEnvs                               []string
@@ -193,7 +196,11 @@ func (a *Admin) uiRoutes() {
 		if a.notifier != nil {
 			ops.DroppedAlerts = a.notifier.dropped.Load()
 		}
-		return a.html(w, r, dashboardView{Page: "system", Title: "System", Global: settings, Ops: ops})
+		connectors, err := a.store.alertConnectors(r.Context())
+		if err != nil {
+			return err
+		}
+		return a.html(w, r, dashboardView{Page: "system", Title: "System", Global: settings, Ops: ops, Connectors: connectors})
 	})
 	register("GET /tokens", func(w http.ResponseWriter, r *http.Request) error {
 		tokens, err := a.store.tokens(r.Context())
@@ -222,6 +229,9 @@ func (a *Admin) uiRoutes() {
 		return nil
 	})
 	register("POST /backups/settings", a.backupSettingsUpdate)
+	register("POST /system/connectors", a.alertConnectorUpdate)
+	register("POST /system/connectors/{connector}", a.alertConnectorUpdate)
+	register("POST /system/connectors/default", a.defaultAlertConnectorUpdate)
 	register("POST /backups/run", func(w http.ResponseWriter, r *http.Request) error {
 		if a.maintenance == nil {
 			return deny(503, "unavailable")
@@ -298,6 +308,7 @@ func (a *Admin) uiRoutes() {
 	product("GET", "/export/{table}", a.export)
 	product("POST", "/destinations", a.destinationUpdate)
 	product("POST", "/destinations/{destination}", a.destinationUpdate)
+	product("POST", "/connector", a.productConnectorUpdate)
 
 }
 
@@ -355,6 +366,20 @@ func (a *Admin) productPage(w http.ResponseWriter, r *http.Request, p Product) e
 			return err
 		}
 		view.Destinations, err = a.store.destinations(ctx, p.Slug)
+		if err != nil {
+			return err
+		}
+		view.Connectors, err = a.store.alertConnectors(ctx)
+		if err != nil {
+			return err
+		}
+		for _, connector := range view.Connectors {
+			if connector.IsDefault {
+				view.DefaultConnector = connector.Name
+				break
+			}
+		}
+		view.ConnectorSelection, err = a.store.connectorSelection(ctx, p.Slug)
 		if err != nil {
 			return err
 		}

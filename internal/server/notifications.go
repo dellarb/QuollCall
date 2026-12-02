@@ -40,16 +40,27 @@ var customHeader = regexp.MustCompile(`^X-[A-Za-z0-9-]{1,62}$`)
 var ntfyTopic = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func validDestination(d Destination) bool {
-	u, err := endpointURL(d.URL)
-	if err != nil || strings.TrimSpace(d.Name) == "" || !protocol.CleanText(d.Name, 100, false) ||
-		!in(d.Kind, "webhook", "ntfy", "mammoth") || len(d.Events) == 0 || !validLabels(d.Events, 4) ||
-		!protocol.CleanText(d.Secret, 1024, false) || len(d.Secret) > 1024 || (d.Secret != "" && strings.TrimSpace(d.Secret) != d.Secret) {
+	return validTransport(d) && validAlertEvents(d.Events)
+}
+
+func validAlertEvents(events []string) bool {
+	if len(events) == 0 || !validLabels(events, 4) {
 		return false
 	}
-	for _, e := range d.Events {
-		if !in(e, "feedback", "installation", "version", "metric") {
+	for _, event := range events {
+		if !in(event, "feedback", "installation", "version", "metric") {
 			return false
 		}
+	}
+	return true
+}
+
+func validTransport(d Destination) bool {
+	u, err := endpointURL(d.URL)
+	if err != nil || strings.TrimSpace(d.Name) == "" || !protocol.CleanText(d.Name, 100, false) ||
+		!in(d.Kind, "webhook", "ntfy", "mammoth") ||
+		!protocol.CleanText(d.Secret, 1024, false) || len(d.Secret) > 1024 || (d.Secret != "" && strings.TrimSpace(d.Secret) != d.Secret) {
+		return false
 	}
 	if d.Header != "" && (d.Kind != "webhook" || !customHeader.MatchString(d.Header)) {
 		return false
@@ -180,7 +191,7 @@ func (n *Notifier) run() {
 		select {
 		case e := <-n.queue:
 			query, cancel := context.WithTimeout(n.ctx, 3*time.Second)
-			dests, err := n.store.destinations(query, e.Product)
+			dests, err := n.store.notificationDestinations(query, e.Product)
 			cancel()
 			if err != nil {
 				n.dropped.Add(1)

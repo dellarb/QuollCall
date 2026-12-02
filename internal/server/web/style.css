@@ -258,6 +258,8 @@ h2 .note { font-size: .8rem; font-weight: 600; color: var(--ink-2); border: 1.5p
 .dest:has(option[value=webhook]:checked) :is(.for-ntfy, .for-mammoth),
 .dest:has(option[value=ntfy]:checked) :is(.for-webhook, .for-mammoth),
 .dest:has(option[value=mammoth]:checked) :is(.for-webhook, .for-ntfy) { display: none; }
+.connector-default { margin-bottom: 1rem; }
+.shared-route:has(option[value=""]:checked) .alert-policy { display: none; }
 
 .pager { display: flex; gap: 1.5rem; margin-top: 1rem; }
 

@@ -132,6 +132,107 @@ func TestNotificationSettingsAndInterruption(t *testing.T) {
 	}
 }
 
+func TestSharedAlertConnectors(t *testing.T) {
+	beginParallel(t)
+	s, now := fixture(t)
+	addProduct(t, s, "pinned", Settings{Proof: ptr(0)})
+	addProduct(t, s, "legacy", Settings{Proof: ptr(0)})
+	a := adminFixture(t, s)
+	browser := operatorFixture(a)
+	post := func(path string, fields url.Values, want int) {
+		fields.Set("_csrf", browser.csrf)
+		status(t, a, browser.request("POST", path, fields), want, "")
+	}
+	type delivery struct{ Path, Auth, Body string }
+	deliveries := make(chan delivery, 8)
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		deliveries <- delivery{r.URL.Path, r.Header.Get("Authorization"), string(body)}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer sink.Close()
+	connector := func(name, path, secret string) url.Values {
+		return url.Values{"name": {name}, "kind": {"webhook"}, "url": {path}, "secret": {secret}}
+	}
+	post("/system/connectors", connector("Primary", sink.URL+"/primary-path", "first-token"), 303)
+	post("/system/connectors", connector("Secondary", sink.URL+"/secondary-path", "second-token"), 303)
+	ctx := context.Background()
+	catalog, err := s.alertConnectors(ctx)
+	if err != nil || len(catalog) != 2 {
+		t.Fatalf("connector catalog: count=%d err=%v", len(catalog), err)
+	}
+	primary, secondary := catalog[0].ID, catalog[1].ID
+	selection := func(id string) url.Values { return url.Values{"connector": {id}} }
+	post("/system/connectors/default", selection(primary), 303)
+	post("/products/demo/connector", url.Values{"connector": {"default"}, "event": {"feedback"}, "message": {"1"}}, 303)
+	post("/products/pinned/connector", url.Values{"connector": {primary}, "event": {"feedback"}}, 303)
+	post("/system/connectors/default", selection(""), 409)
+	post("/system/connectors/"+primary, url.Values{"op": {"delete"}}, 409)
+	post("/system/connectors/default", selection(protocol.RandomID()), 400)
+	post("/products/demo/connector", url.Values{"connector": {protocol.RandomID()}, "event": {"feedback"}}, 400)
+	for path, expected := range map[string]string{
+		"/system":                 "Used by demo, pinned",
+		"/products/demo/settings": "Use system default (Primary)",
+	} {
+		w := call(a, browser.request("GET", path, nil))
+		body := w.Body.String()
+		if w.Code != 200 || !strings.Contains(body, expected) || strings.Contains(body, "first-token") || strings.Contains(body, "primary-path") {
+			t.Fatalf("unexpected connector settings at %s: status=%d", path, w.Code)
+		}
+	}
+	post("/system/connectors/"+primary, connector("Primary", "", "rotated-token"), 303)
+	post("/system/connectors/default", selection(secondary), 303)
+	post("/system/connectors/"+primary, url.Values{"op": {"delete"}}, 409)
+	local := connector("Local", sink.URL+"/local-path", "")
+	local.Set("event", "feedback")
+	post("/products/demo/destinations", local, 303)
+	if dests, err := s.notificationDestinations(ctx, "legacy"); err != nil || len(dests) != 0 {
+		t.Fatalf("legacy product inherited a connector: count=%d err=%v", len(dests), err)
+	}
+
+	n, err := NewNotifier(s, testOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Close()
+	h, _ := NewIngest(s, "", testLimits)
+	h.UseNotifier(n)
+	for _, product := range []string{"demo", "pinned"} {
+		key := newKey(t)
+		f := envelope(t, key, product, now, `{"type":"bug","subject":"Alert test","message":"private-message","reply_email":"private@example.test","metadata":{"environment":"private-env"}}`)
+		status(t, h, signed(t, protocol.FeedbackPath, f, key), 201, "accepted")
+	}
+	eventually(t, func() bool {
+		return scalar(t, s, "SELECT count(*) FROM notification_deliveries WHERE state='accepted'") == 3
+	})
+	n.Close()
+	close(deliveries)
+	want := map[string]struct{ auth, product string }{
+		"/primary-path":   {"Bearer rotated-token", "pinned"},
+		"/secondary-path": {"Bearer second-token", "demo"},
+		"/local-path":     {"", "demo"},
+	}
+	for got := range deliveries {
+		expected, ok := want[got.Path]
+		if !ok || got.Auth != expected.auth || !strings.Contains(got.Body, `"product":"`+expected.product+`"`) ||
+			strings.Contains(got.Body, "private-message") != (got.Path == "/secondary-path") ||
+			strings.Contains(got.Body, "private@example.test") || strings.Contains(got.Body, "private-env") {
+			t.Errorf("unexpected request to %s", got.Path)
+		}
+		delete(want, got.Path)
+	}
+	if len(want) != 0 {
+		t.Error("some destinations did not receive an alert")
+	}
+	post("/products/demo/connector", selection(""), 303)
+	post("/system/connectors/default", selection(""), 303)
+	if err := s.deleteProduct(ctx, "pinned"); err != nil {
+		t.Fatal(err)
+	}
+	post("/system/connectors/"+primary, url.Values{"op": {"delete"}}, 303)
+	post("/system/connectors/"+secondary, url.Values{"op": {"delete"}}, 303)
+}
+
 func TestRetentionBackupAndRestore(t *testing.T) {
 	beginParallel(t)
 	s, now := fixture(t)

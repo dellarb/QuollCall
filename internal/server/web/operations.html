@@ -30,6 +30,31 @@
 <form method="post" action="/backups/run">{{template "csrf" .}}<button>Back up now</button></form>
 </div>
 </section>
+<section class="section" id="connectors" aria-labelledby="connectors-h">
+<h2 id="connectors-h">Connectors</h2>
+{{if .Connectors}}
+<form method="post" action="/system/connectors/default" class="inline connector-default">
+{{template "csrf" .}}
+<label>System default connector <select name="connector">
+<option value="">No default</option>
+{{range .Connectors}}<option value="{{.ID}}" {{if .IsDefault}}selected{{end}}>{{.Name}}</option>{{end}}
+</select></label>
+<button>Save default</button>
+</form>
+{{end}}
+{{range .Connectors}}
+<details class="disclosure">
+<summary><strong>{{.Name}}</strong> <span class="stamp">{{.Kind}}</span>{{if .UsedBy}} <span class="muted">Used by {{.UsedBy}}</span>{{end}}</summary>
+<form method="post" action="/system/connectors/{{.ID}}" class="stack dest">
+{{template "csrf" $}}{{template "transportFields" .Destination}}
+<div class="actions"><button name="op" value="save">Save connector</button>{{if not .UsedBy}}<button class="danger" name="op" value="delete" formnovalidate>Delete</button>{{end}}</div>
+</form></details>{{end}}
+<details class="disclosure" {{if not .Connectors}}open{{end}}><summary>Add connector</summary>
+<form method="post" action="/system/connectors" class="stack dest">
+{{template "csrf" .}}{{template "transportFields" (newDestination)}}
+<div class="actions"><button>Add connector</button></div>
+</form></details>
+</section>
 <section class="section" id="defaults" aria-labelledby="defaults-h">
 <h2 id="defaults-h">Defaults for all products</h2>
 <form method="post" action="/settings" class="stack">
@@ -42,6 +67,21 @@
 {{define "notifications"}}
 <section class="section" id="notifications" aria-labelledby="notifications-h">
 <h2 id="notifications-h">Alerts</h2>
+{{if .Connectors}}
+<details class="disclosure" open><summary><strong>Shared connector</strong></summary>
+<form method="post" action="{{.Base}}/connector" class="stack shared-route">
+{{template "csrf" .}}
+<div class="grid"><label>Connector <select name="connector">
+<option value="">No shared connector</option>
+{{if .DefaultConnector}}<option value="default" {{if eq .ConnectorSelection.Choice "default"}}selected{{end}}>Use system default ({{.DefaultConnector}})</option>{{end}}
+{{range .Connectors}}<option value="{{.ID}}" {{if eq $.ConnectorSelection.Choice .ID}}selected{{end}}>{{.Name}}</option>{{end}}
+</select></label></div>
+{{template "alertFields" .ConnectorSelection}}
+<div class="actions"><button>Save shared connector</button> <a href="/system#connectors">Manage connectors</a></div>
+</form></details>
+{{else}}
+<p class="muted">To share an alert destination across products, <a href="/system#connectors">add a connector in System</a>.</p>
+{{end}}
 {{range .Destinations}}
 <details class="disclosure">
 <summary><strong>{{.Name}}</strong> <span class="stamp">{{.Kind}}</span> <span class="muted">{{join .Events ", "}}</span></summary>
@@ -49,7 +89,7 @@
 {{template "csrf" $}}{{template "destinationFields" .}}
 <div class="actions"><button name="op" value="save">Save</button><button class="danger" name="op" value="delete" formnovalidate>Delete</button></div>
 </form></details>{{end}}
-<details class="disclosure" {{if not .Destinations}}open{{end}}><summary>Add destination</summary>
+<details class="disclosure" {{if and (not .Destinations) (not .ConnectorSelection.Choice)}}open{{end}}><summary>Add destination</summary>
 <form method="post" action="{{.Base}}/destinations" class="stack dest">
 {{template "csrf" .}}{{template "newDestinationFields" .}}
 <div class="actions"><button>Add destination</button></div>
@@ -63,6 +103,10 @@
 {{end}}
 
 {{define "destinationFields"}}
+{{template "transportFields" .}}{{template "alertFields" .}}
+{{end}}
+
+{{define "transportFields"}}
 <div class="grid">
 <label>Name <input name="name" maxlength="100" value="{{.Name}}" required></label>
 <label>Type <select name="kind">
@@ -79,12 +123,15 @@
 <label class="for-mammoth">From <input type="email" name="sender" value="{{.Sender}}"></label>
 </div>
 {{if .Secret}}<label class="check"><input type="checkbox" name="clear_secret" value="1"> Remove stored secret</label>{{end}}
-<div class="grid">
+{{end}}
+
+{{define "alertFields"}}
+<div class="grid alert-policy">
 <fieldset class="checks"><legend>Alert on</legend>
-<label class="check"><input type="checkbox" name="event" value="feedback" {{if subscribed . "feedback"}}checked{{end}}> New feedback</label>
-<label class="check"><input type="checkbox" name="event" value="installation" {{if subscribed . "installation"}}checked{{end}}> New installation</label>
-<label class="check"><input type="checkbox" name="event" value="version" {{if subscribed . "version"}}checked{{end}}> New version</label>
-<label class="check"><input type="checkbox" name="event" value="metric" {{if subscribed . "metric"}}checked{{end}}> New metric</label>
+<label class="check"><input type="checkbox" name="event" value="feedback" {{if subscribed .Events "feedback"}}checked{{end}}> New feedback</label>
+<label class="check"><input type="checkbox" name="event" value="installation" {{if subscribed .Events "installation"}}checked{{end}}> New installation</label>
+<label class="check"><input type="checkbox" name="event" value="version" {{if subscribed .Events "version"}}checked{{end}}> New version</label>
+<label class="check"><input type="checkbox" name="event" value="metric" {{if subscribed .Events "metric"}}checked{{end}}> New metric</label>
 </fieldset>
 <fieldset class="checks"><legend>Include in feedback alerts</legend>
 <label class="check"><input type="checkbox" name="message" value="1" {{if .IncludeMessage}}checked{{end}}> Message</label>
