@@ -50,6 +50,20 @@ def _jitter(maximum: float) -> float:
     return random.uniform(0, maximum) if maximum > 0 else 0.0
 
 
+def _uncertain(cause: QuollCallError) -> DeliveryUncertainError:
+    error = DeliveryUncertainError("QuollCall delivery could not be confirmed")
+    error.__cause__ = cause
+    if isinstance(cause, ResponseError):
+        # Keep the collector's back-off hint reachable for the scheduler.
+        error.status, error.retry_after = cause.status, cause.retry_after
+    return error
+
+
+def _exhausted(cause: QuollCallError) -> QuollCallError:
+    """Retries ran out after a possibly successful delivery."""
+    return cause if isinstance(cause, DeliveryUncertainError) else _uncertain(cause)
+
+
 @dataclass
 class Feedback:
     """An explicit user-initiated message. ``type`` defaults to ``general`` on the collector."""
@@ -110,6 +124,7 @@ class Client:
         self._force = self._enabled_before = False
         self._metrics: Optional[MetricsProvider] = None
         self._errors: Optional[ErrorsProvider] = None
+        self._before_attempt: Optional[Callable[[], None]] = None  # test hook
 
     def _init_locks(self) -> None:
         self._pid = os.getpid()
@@ -175,22 +190,28 @@ class Client:
             worker.thread.start()
 
     def stop(self, timeout: Optional[float] = 5.0) -> None:
-        """Cancel automatic work and wait up to ``timeout`` seconds (idempotent)."""
+        """Cancel automatic work and wait up to ``timeout`` seconds (idempotent).
+
+        The worker handle, the stop flag and the active attempt's cancellation
+        are taken under one lock, so a worker cannot begin a new attempt (and
+        register a new token) after ``stop()`` has cancelled the old one. A
+        worker told to stop retires its own handle when it exits.
+        """
         self._check_fork()
         with self._mu:
             worker, attempt = self._worker, self._attempt
-        if worker is None:
-            return
-        worker.stop.set()
-        worker.wake.set()
+            if worker is None:
+                return
+            worker.stop.set()
+            worker.wake.set()
         if attempt is not None:
             attempt.cancel()
         thread = worker.thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout)
-        with self._mu:
-            if self._worker is worker and (thread is None or not thread.is_alive()):
-                self._worker = None
+            with self._mu:
+                if self._worker is worker and worker.stop.is_set():
+                    self._worker = None
 
     def __enter__(self) -> "Client":
         self.start()
@@ -234,10 +255,14 @@ class Client:
         """Send explicit user feedback, independent of automatic consent.
 
         Returns None once the collector accepted it. Raises ``BusyError``,
-        ``PayloadError``, ``ResponseError``, ``CancelledError`` (timeout) or
-        ``DeliveryUncertainError``; the last means the message may still have
-        been stored, so tell the user before they resend. Does not change
-        consent or call providers; ``stop()`` does not cancel it.
+        ``PayloadError``, ``ResponseError``, ``CancelledError`` or
+        ``DeliveryUncertainError``. ``CancelledError`` means nothing was
+        confirmed; if the request itself had been sent, the timeout surfaces as
+        ``DeliveryUncertainError`` instead, because the message may still have
+        been stored: tell the user before they resend. The same uncertainty is
+        reported when retries or the proof deadline run out after a delivery
+        failure or a 5xx response. Does not change consent or call providers;
+        ``stop()`` does not cancel it.
         """
         self._check_fork()
         if not self._feedback_slots.acquire(blocking=False):
@@ -322,6 +347,9 @@ class Client:
                     continue
                 token = Token()
                 self._attempt, self._attempt_revision = token, revision
+            # Test hook: runs after a token is registered, before any work.
+            if self._before_attempt is not None:
+                self._before_attempt()
             began = time.time()
             error: Optional[BaseException] = None
             box: dict[str, float] = {}
@@ -337,6 +365,11 @@ class Client:
                 self._attempt = None
             next_at = began + cfg.interval + _jitter(min(cfg.interval / 10, 3600.0))
             if isinstance(error, ResponseError) and error.retry_after > 0:
+                not_before = time.time() + error.retry_after
+                next_at = not_before
+                self._save_schedule(attempted, not_before)
+            elif isinstance(error, DeliveryUncertainError) and error.retry_after > 0:
+                # Same hint, wrapped because an earlier attempt may have landed.
                 not_before = time.time() + error.retry_after
                 next_at = not_before
                 self._save_schedule(attempted, not_before)
@@ -443,33 +476,49 @@ class Client:
         adjusted = False
         attempt = 0
         while True:
+            answered = False
             try:
                 self._transport.post(path, body, sig, token)
                 return
             except ResponseError as exc:
+                # A status line means the collector answered. If it is a
+                # retryable 429/5xx, an earlier attempt may already have been
+                # stored, so running out of retries or time is uncertain too.
                 error: QuollCallError = exc
                 hint = exc.required_difficulty
+                delivered = exc.status == 429 or 500 <= exc.status <= 599
+                answered = True
             except DeliveryUncertainError as exc:
-                error, hint = exc, None
+                error, hint, delivered = exc, None, True
+            if answered:
+                # The request reached the collector; a deadline or withdrawal
+                # that fires now does not make delivery a definite failure.
+                if token.cancelled() and delivered:
+                    raise _uncertain(error)
             token.check()
             if attempt == 2:
-                raise error
+                raise _exhausted(error) if delivered else error
             attempt += 1
             if hint is not None:
                 if adjusted or hint <= difficulty or hint > self.config.max_difficulty:
                     raise DifficultyError("QuollCall server proof requirement exceeds local policy")
                 adjusted = True
                 _, nonce = self._prepare(token, hint, proof_deadline)
+                # New proof and submission ID, so a fresh signed body.
                 body, sig = make(nonce)
                 deadline = time.monotonic() + 30
                 continue
             backoff = 0.25 * (2 ** (attempt - 1))
             wait = backoff + _jitter(backoff / 2)
             if isinstance(error, ResponseError):
-                if error.status != 429 and not 500 <= error.status <= 599:
+                if not delivered:
                     raise error
                 wait = max(wait, error.retry_after)
             if time.monotonic() + wait >= deadline:
-                raise error
+                raise _exhausted(error) if delivered else error
             if token.wait(wait):
                 token.check()
+                # The token was cancelled (timeout or withdrawal) while an
+                # earlier attempt may have reached the collector.
+                if delivered:
+                    raise _uncertain(error)

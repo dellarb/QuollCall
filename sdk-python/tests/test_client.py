@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 import json
 import os
+import socket
 import threading
 import time
 from pathlib import Path
@@ -212,9 +213,14 @@ def test_retry_keeps_identical_signed_bytes(make_client, collector):
 def test_retry_gives_up_after_three_attempts(make_client, collector):
     collector.script = [(503, {}, '{"code":"unavailable"}')] * 3
     c = make_client()
-    with pytest.raises(ResponseError) as e:
+    # The collector answered, but an earlier attempt may have been stored, so the
+    # final outcome is uncertain rather than a definite failure.
+    with pytest.raises(DeliveryUncertainError) as e:
         c.send_feedback(Feedback(message="hello"))
-    assert e.value.status == 503 and e.value.code == "unavailable" and len(collector.requests) == 3
+    assert isinstance(e.value.__cause__, ResponseError)
+    assert e.value.__cause__.status == 503 and e.value.__cause__.code == "unavailable"
+    assert len(collector.requests) == 3
+    assert len({r["body"] for r in collector.requests}) == 1  # identical signed bytes
 
 
 def test_definitive_errors_do_not_retry(make_client, collector):
@@ -365,3 +371,263 @@ def test_fork_child_restarts_worker(make_client, collector):
             os._exit(0 if ok else 1)
     _, status = os.waitpid(pid, 0)
     assert status == 0
+
+
+# -- shutdown race ---------------------------------------------------------
+
+
+def test_stop_race_does_not_leave_a_worker(make_client, collector):
+    """stop() racing a fresh worker never leaks the worker or loses its stop flag.
+
+    The hook parks the worker right after it registers a new attempt token, so
+    ``stop()`` always interleaves between the old token and the new one -- the
+    window the race was about. Repeated runs make it deterministic.
+    """
+    for _ in range(20):
+        c = make_client()
+        entered, release = threading.Event(), threading.Event()
+
+        def hook():
+            entered.set()
+            release.wait(5)
+
+        c._before_attempt = hook
+        c.set_consent(1, 1)
+        c.start()
+        assert entered.wait(5), "worker never reached its first attempt"
+        c._before_attempt = None
+        done = threading.Thread(target=c.stop, kwargs={"timeout": 5})
+        done.start()
+        release.set()  # the worker now continues holding a token stop() cannot see
+        done.join(10)
+        assert not done.is_alive()
+        assert c._worker is None, "stopped client kept a worker handle"
+        assert not collector.requests, "stopped worker still submitted"
+        # The client is usable again afterwards and still refuses to start work
+        # without consent.
+        c.start()
+        assert c._worker is not None
+        assert not c._worker.stop.is_set(), "new worker inherited the stop flag"
+        c.stop()
+        assert c._worker is None
+    assert not collector.requests
+
+
+def test_stop_cancels_the_active_attempt_even_when_it_registered_last(make_client, collector):
+    collector.delay = 3
+    c = make_client()
+    c.set_consent(1, 1)
+    c.start()
+    assert collector.arrived.wait(5)
+    began = time.monotonic()
+    c.stop(timeout=5)
+    assert time.monotonic() - began < 2 and c._worker is None
+
+
+# -- response body cancellation -------------------------------------------
+
+
+class SlowBody:
+    """Tiny raw-TCP collector: headers at once, then a trickled body.
+
+    A real socket (not BaseHTTPRequestHandler) is used so the body can be
+    delayed while the response headers have already arrived -- exactly the
+    case where http.client detaches conn.sock and a naive cancellation loses
+    track of the connection.
+    """
+
+    def __init__(self, body=b'{"status":"accepted"}', chunk=b" ", pace=0.25, slices=8,
+                 close=False, length=None):
+        self.raw = body
+        # Bytes actually written: the body plus one filler chunk per extra slice.
+        self.wire = body + chunk * (slices - 1)
+        self.length = len(self.wire) if length is None else length
+        self.chunk, self.pace, self.slices, self.close = chunk, pace, slices, close
+        self.sent_header = threading.Event()
+        self.received = b""
+        self._stop = threading.Event()
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(4)
+        self.port = self.listener.getsockname()[1]
+        self.origin = f"http://127.0.0.1:{self.port}"
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        try:
+            conn, _ = self.listener.accept()
+        except OSError:
+            return
+        try:
+            conn.settimeout(10)
+            head = b""
+            while b"\r\n\r\n" not in head:
+                data = conn.recv(65536)
+                if not data:
+                    return
+                head += data
+            header, _, rest = head.partition(b"\r\n\r\n")
+            want = 0
+            for line in header.split(b"\r\n")[1:]:
+                k, _, v = line.partition(b":")
+                if k.strip().lower() == b"content-length":
+                    want = int(v.strip())
+            self.received = rest
+            while len(self.received) < want:
+                data = conn.recv(65536)
+                if not data:
+                    return
+                self.received += data
+            extra = b"Connection: close\r\n" if self.close else b""
+            conn.sendall(b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\n"
+                         + extra + b"Content-Length: " + str(self.length).encode() + b"\r\n\r\n")
+            self.sent_header.set()
+            conn.sendall(self.raw)
+            for _ in range(self.slices - 1):
+                if self._stop.wait(self.pace):
+                    return
+                conn.sendall(self.chunk)
+        except OSError:
+            pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def close(self):
+        self._stop.set()
+        try:
+            self.listener.close()
+        except OSError:
+            pass
+
+
+@pytest.fixture
+def slow_body(make_client):
+    servers = []
+
+    def make(**kw):
+        server = SlowBody(**kw)
+        servers.append(server)
+        return make_client(origin=server.origin), server
+
+    yield make
+    for server in servers:
+        server.close()
+
+
+def test_feedback_timeout_interrupts_slow_body_read(slow_body):
+    # Headers arrive at once; the body trickles for ~2 s against a 0.8 s deadline.
+    c, server = slow_body()
+    began = time.monotonic()
+    with pytest.raises(DeliveryUncertainError):
+        c.send_feedback(Feedback(message="hi"), timeout=0.8)
+    elapsed = time.monotonic() - began
+    assert elapsed < 2.0, f"deadline did not interrupt the body read ({elapsed:.2f}s)"
+    assert server.sent_header.is_set()
+
+
+def test_feedback_timeout_interrupts_slow_connection_close_body(slow_body):
+    # With Connection: close http.client detaches conn.sock, so cancellation has
+    # to track the socket itself rather than going through the connection.
+    c, server = slow_body(close=True)
+    detached = []
+    orig = c._transport._connection
+
+    def wrap():
+        conn = orig()
+        real = conn.connect
+
+        def connect():
+            real()
+            detached.append(conn.sock)  # present before getresponse()
+
+        conn.connect = connect
+        return conn
+
+    c._transport._connection = wrap
+    began = time.monotonic()
+    with pytest.raises(DeliveryUncertainError):
+        c.send_feedback(Feedback(message="hi"), timeout=0.8)
+    elapsed = time.monotonic() - began
+    assert elapsed < 2.0, f"deadline did not interrupt the body read ({elapsed:.2f}s)"
+    assert detached and detached[0] is not None
+
+
+def test_withdrawal_interrupts_slow_body_read(slow_body):
+    c, server = slow_body(close=True)
+    c.set_consent(1, 1)
+    c.start()
+    assert server.sent_header.wait(5)
+    began = time.monotonic()
+    c.set_consent(0, 0)
+    c.stop(timeout=5)
+    assert time.monotonic() - began < 2.0, "withdrawal did not interrupt the body read"
+
+
+def test_complete_body_with_delayed_tail_is_accepted(slow_body):
+    # A well-formed body delivered in two slices is accepted normally.
+    c, server = slow_body(chunk=b" ", slices=2, pace=0.05)
+    c.send_feedback(Feedback(message="hi"), timeout=5)
+    assert server.sent_header.is_set()
+
+
+def test_truncated_body_marks_delivery_uncertain(make_client, collector):
+    def drain(handler, status, extra, text):
+        handler.send_response(status)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", "100")
+        handler.end_headers()
+        handler.wfile.write(b'{"status":"acc')
+        handler.wfile.flush()
+        handler.close_connection = True  # short body, then the connection dies
+
+    collector.drain = drain
+    with pytest.raises(DeliveryUncertainError):
+        make_client().send_feedback(Feedback(message="hi"), timeout=10)
+
+
+# -- retry and timeout semantics ------------------------------------------
+
+
+def test_timeout_during_retry_backoff_is_uncertain_not_failed(make_client, collector):
+    collector.script = [(503, {"Retry-After": "5"}, '{"code":"unavailable"}')]
+    began = time.monotonic()
+    with pytest.raises(DeliveryUncertainError):
+        make_client().send_feedback(Feedback(message="hi"), timeout=1)
+    assert time.monotonic() - began < 3
+    assert len(collector.requests) == 1
+
+
+def test_timeout_before_any_request_is_cancelled(make_client, collector):
+    c = make_client()
+    with pytest.raises(CancelledError):
+        c.send_feedback(Feedback(message="hi"), timeout=0.0001)
+    assert not collector.requests
+
+
+def test_retry_after_dropped_connection_is_uncertain_and_keeps_bytes(make_client, collector):
+    # First attempt: a retryable 503. Later attempts reach the collector but the
+    # connection dies before any response, so the outcome is uncertain -- and all
+    # attempts carried identical signed bytes.
+    collector.script = [(503, {}, '{"code":"unavailable"}')]
+
+    def drop(handler, status, extra, text):
+        handler.close_connection = True
+
+    collector.drain = drop
+    with pytest.raises(DeliveryUncertainError):
+        make_client().send_feedback(Feedback(message="hi"))
+    assert len(collector.requests) == 3
+    a, b, c = collector.requests
+    assert a["body"] == b["body"] == c["body"]
+    assert a["sig"] == b["sig"] == c["sig"]
+
+
+def test_definitive_response_after_retry_stays_definitive(make_client, collector):
+    collector.script = [(503, {}, '{"code":"unavailable"}'), (400, {}, '{"code":"invalid_payload"}')]
+    with pytest.raises(ResponseError) as e:
+        make_client().send_feedback(Feedback(message="hi"))
+    assert e.value.status == 400 and not isinstance(e.value, DeliveryUncertainError)

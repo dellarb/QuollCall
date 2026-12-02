@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 import base64
+import datetime
 import json
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -8,6 +10,9 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from quollcall import Client, Config, protocol
+
+# Canonical UTC RFC 3339 with an optional fraction and a literal Z.
+TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z")
 
 
 class Collector:
@@ -18,11 +23,14 @@ class Collector:
         self.script = []  # list of (status, headers, body) consumed per request; empty = accept
         self.delay = 0.0
         self.required = 0
+        self.drain = None  # optional hook(status, headers, body, write) replacing the default reply path
         self.lock = threading.Lock()
         self.arrived = threading.Event()
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
             def log_message(self, *a):
                 pass
 
@@ -32,7 +40,13 @@ class Collector:
                 pub = base64.b64decode(env["public_key"])
                 sig = base64.b64decode(self.headers["X-Signature"])
                 Ed25519PublicKey.from_public_bytes(pub).verify(sig, protocol.signing_input(self.path, body))
-                assert protocol.timestamp() >= env["timestamp"] or True
+                # Envelope timestamps must be fresh canonical UTC RFC 3339 with a Z suffix.
+                stamp = env["timestamp"]
+                assert stamp.endswith("Z") and TIMESTAMP.fullmatch(stamp), stamp
+                sent = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S.%fZ" if "." in stamp
+                                                  else "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+                skew = abs((datetime.datetime.now(datetime.timezone.utc) - sent).total_seconds())
+                assert skew < 60, skew
                 assert protocol.ID.fullmatch(env["submission_id"])
                 bits = protocol.proof_bits(env["product"], pub, int(env["proof"]))
                 with outer.lock:
@@ -45,6 +59,11 @@ class Collector:
                 if step is None and bits < outer.required:
                     step = (422, {}, json.dumps({"code": "insufficient_proof", "required_difficulty": outer.required}))
                 status, headers, text = step or (201, {}, '{"status":"accepted"}')
+                if outer.drain is not None:
+                    outer.drain(self, status, headers, text)
+                    return
+                if isinstance(text, bytes):
+                    text = text.decode()
                 self.send_response(status)
                 for k, v in headers.items():
                     self.send_header(k, v)

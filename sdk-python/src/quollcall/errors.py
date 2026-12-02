@@ -40,7 +40,16 @@ class DifficultyError(QuollCallError):
 
 
 class DeliveryUncertainError(QuollCallError):
-    """Delivery could not be confirmed. The collector may still have accepted it."""
+    """Delivery could not be confirmed. The collector may still have accepted it.
+
+    ``status`` and ``retry_after`` copy the last retryable response when one was
+    received; ``__cause__`` holds it. Both are ``None``/``0.0`` otherwise.
+    """
+
+    def __init__(self, message: str = "") -> None:
+        super().__init__(message)
+        self.status: int | None = None
+        self.retry_after: float = 0.0
 
 
 class ResponseError(QuollCallError):
