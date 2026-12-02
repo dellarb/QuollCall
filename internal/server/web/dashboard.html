@@ -257,7 +257,6 @@
 {{template "csrf" $}}
 <input type="hidden" name="op" value="delete">
 <p>This permanently deletes installation <code>{{short .Fingerprint}}</code> with all its telemetry, reports and feedback links. It cannot be undone.</p>
-<label>Type <code>{{short .Fingerprint}}</code> to confirm <input name="confirm" autocomplete="off" required></label>
 <div class="actions"><button class="danger big">Permanently delete installation {{short .Fingerprint}}</button></div>
 </form></details>
 {{end}}
