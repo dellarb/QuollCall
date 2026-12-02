@@ -334,7 +334,9 @@ def test_feedback_timeout_and_validation(make_client, collector):
         c.send_feedback(Feedback(message=" "))
     assert not collector.requests and not (Path(c._directory)).exists()
     collector.delay = 3
-    with pytest.raises(CancelledError):
+    # The collector received the request before the deadline, so the message
+    # may have been stored: that is uncertain, not a plain cancellation.
+    with pytest.raises(DeliveryUncertainError):
         c.send_feedback(Feedback(message="hi"), timeout=0.5)
 
 
@@ -422,6 +424,51 @@ def test_stop_cancels_the_active_attempt_even_when_it_registered_last(make_clien
     began = time.monotonic()
     c.stop(timeout=5)
     assert time.monotonic() - began < 2 and c._worker is None
+
+
+def test_stop_timeout_keeps_a_live_worker_and_start_does_not_duplicate_it(make_client, collector):
+    """A join that expires must not orphan the worker it could not stop.
+
+    The provider blocks until released, so ``stop(timeout=0.05)`` returns while
+    the worker is still running. Its handle must stay, and a ``start()`` in that
+    window must resume that same worker rather than create a second one. Once
+    the old worker has exited, ``start()`` begins afresh.
+    """
+    c = make_client()
+    entered, release = threading.Event(), threading.Event()
+
+    def provider():
+        entered.set()
+        release.wait(10)
+        return {}
+
+    c.set_metrics_provider(provider)
+    c.set_consent(1, 1)
+    c.start()
+    assert entered.wait(5), "worker never reached its provider"
+    first = c._worker
+    threads_before = threading.active_count()
+    began = time.monotonic()
+    c.stop(timeout=0.05)
+    assert time.monotonic() - began < 2, "stop() waited for a blocked provider"
+    assert c._worker is first, "stop() dropped a worker that is still alive"
+    assert first.thread.is_alive()
+    c.start()
+    assert c._worker is first, "start() created a second worker"
+    assert threading.active_count() <= threads_before
+    assert not first.stop.is_set(), "the resumed worker kept the stop flag"
+    # A second stop() after the provider is released joins the same worker,
+    # which retires its own handle on exit -- a new worker is only reported
+    # once that one is gone.
+    release.set()
+    c.stop(timeout=5)
+    assert not first.thread.is_alive()
+    assert c._worker is None, "the stopped worker did not retire its handle"
+    assert not collector.requests
+    c.start()
+    assert c._worker is not None and c._worker is not first
+    c.stop()
+    assert c._worker is None
 
 
 # -- response body cancellation -------------------------------------------
@@ -515,6 +562,88 @@ def slow_body(make_client):
 
     yield make
     for server in servers:
+        server.close()
+
+
+class SilentHeader:
+    """Raw-TCP collector that swallows the request and never answers.
+
+    The request is read in full, so its bytes have certainly been transmitted,
+    yet no response header is ever sent: a deadline here is a possible
+    delivery, not a cancellation that proves nothing was stored.
+    """
+
+    def __init__(self, delay: float = 2.0):
+        self.delay = delay
+        self.received = threading.Event()
+        self.body = b""
+        self._stop = threading.Event()
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(4)
+        self.origin = f"http://127.0.0.1:{self.listener.getsockname()[1]}"
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        try:
+            conn, _ = self.listener.accept()
+        except OSError:
+            return
+        try:
+            conn.settimeout(10)
+            head = b""
+            while b"\r\n\r\n" not in head:
+                data = conn.recv(65536)
+                if not data:
+                    return
+                head += data
+            header, _, rest = head.partition(b"\r\n\r\n")
+            want = 0
+            for line in header.split(b"\r\n")[1:]:
+                name, _, value = line.partition(b":")
+                if name.strip().lower() == b"content-length":
+                    want = int(value.strip())
+            body = rest
+            while len(body) < want:
+                data = conn.recv(65536)
+                if not data:
+                    return
+                body += data
+            self.body = body
+            self.received.set()
+            self._stop.wait(self.delay)  # hold the response back, then hang up
+        except OSError:
+            pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def close(self):
+        self._stop.set()
+        try:
+            self.listener.close()
+        except OSError:
+            pass
+
+
+def test_timeout_after_transmission_before_headers_is_uncertain(make_client):
+    # The collector read the whole request but delays its response headers past
+    # the deadline. Bytes left the process, so delivery is uncertain -- it must
+    # not be reported as CancelledError just because no header arrived.
+    server = SilentHeader(delay=2.0)
+    try:
+        c = make_client(origin=server.origin)
+        began = time.monotonic()
+        with pytest.raises(DeliveryUncertainError):
+            c.send_feedback(Feedback(message="hi"), timeout=0.6)
+        elapsed = time.monotonic() - began
+        assert elapsed < 2.5, f"deadline did not interrupt the wait ({elapsed:.2f}s)"
+        assert server.received.is_set(), "the request never reached the collector"
+        assert b'"message":"hi"' in server.body
+    finally:
         server.close()
 
 

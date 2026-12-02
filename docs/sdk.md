@@ -85,7 +85,9 @@ rules, identity files and scheduling as the Go SDK (see
 [sdk-python/README.md](../sdk-python/README.md)). It shares the identity
 directory format, so an application can move between SDKs without a new
 installation identity. Differences: Python cannot interrupt a running provider
-callback, DNS lookup or pending connect (up to 5 s), proxy variables are ignored, and
+callback, a DNS lookup, or a pending connect (bounded by the 5 s connect
+timeout; DNS resolution is not bounded by it and can block far longer), proxy
+variables are ignored, and
 the proof of work is slower (about 6 s on average at difficulty 22), computed
 once per installation. The `origin` setting has no default. A feedback timeout
 or withdrawal raises `CancelledError` only when nothing could have reached the

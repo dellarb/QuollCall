@@ -3,7 +3,10 @@
 
 No redirects are followed and proxy environment variables are ignored.
 Cancelling a token closes the socket of its in-flight request. A request the
-collector has already received cannot be recalled.
+collector has already received cannot be recalled, and neither can one whose
+bytes left this process: the transport records whether the request may have
+been transmitted, so a deadline after transmission but before a response is a
+possible delivery rather than a cancellation.
 
 ``http.client`` drops its reference to the connection socket once it has read
 the response headers (``Connection: close`` responses especially), so the
@@ -105,6 +108,30 @@ def retry_after(raw: Optional[str]) -> float:
         return 0.0
 
 
+class _Attempt:
+    """What one POST has done so far, so an interrupted run can be classified.
+
+    ``sent`` turns True once the request line, headers and body have been
+    written to a connected socket. Until then a cancellation is a definite
+    failure; afterwards the bytes may have reached the collector.
+
+    DNS resolution is deliberately not covered by the socket timeout: a
+    ``getaddrinfo`` call can block far longer than CONNECT_TIMEOUT.
+    """
+
+    def __init__(self) -> None:
+        self.sent = False
+
+    def request(self, conn: http.client.HTTPConnection, path: str, body: bytes, headers: dict[str, str]) -> None:
+        # Same steps as HTTPConnection.request, plus a mark after the last write.
+        conn.putrequest("POST", path, skip_host=False, skip_accept_encoding=True)
+        for name, value in headers.items():
+            conn.putheader(name, value)
+        conn.putheader("Content-Length", str(len(body)))
+        conn.endheaders(body)
+        self.sent = True
+
+
 class Transport:
     def __init__(self, scheme: str, host: str, port: Optional[int]) -> None:
         self.scheme, self.host, self.port = scheme, host, port
@@ -130,6 +157,7 @@ class Transport:
         timer = threading.Timer(limit, token._abort)
         timer.daemon = True
         sock: Optional[socket.socket] = None
+        attempt = _Attempt()
         status = 0
         header: Optional[str] = None
         raw = b""
@@ -146,7 +174,7 @@ class Transport:
             token.check()
             if sock is not None:
                 sock.settimeout(REQUEST_TIMEOUT)
-            conn.request("POST", path, body=body, headers={"Content-Type": "application/json", "X-Signature": signature})
+            attempt.request(conn, path, body, {"Content-Type": "application/json", "X-Signature": signature})
             res = conn.getresponse()
             answered = True  # the collector received it and started answering
             status, header = res.status, res.getheader("Retry-After")
@@ -157,10 +185,11 @@ class Transport:
                 # collector, but no verdict was read back.
                 raise DeliveryUncertainError("QuollCall delivery could not be confirmed") from None
         except (OSError, http.client.HTTPException, ValueError):
-            if not answered:
-                # Nothing was answered yet: a deadline or withdrawal is a
-                # cancellation, anything else an unconfirmed delivery.
+            if not answered and not attempt.sent:
+                # Nothing left this process yet: a deadline or withdrawal is a
+                # plain cancellation, anything else an unconfirmed delivery.
                 token.check()
+            # The request may have been transmitted; no verdict was read back.
             raise DeliveryUncertainError("QuollCall delivery could not be confirmed") from None
         finally:
             timer.cancel()
@@ -196,7 +225,7 @@ class Transport:
     def _read_body(self, res: http.client.HTTPResponse, token: Token) -> bytes:
         """Read the whole response body, bounded by MAX_RESPONSE.
 
-        The collector has already answered, so an interruption here means
+        The request has already been transmitted, so an interruption here means
         "delivery not confirmed", never "nothing was sent": this raises
         DeliveryUncertainError rather than CancelledError. http.client raises
         on a socket-level timeout (it never returns a short read), and a

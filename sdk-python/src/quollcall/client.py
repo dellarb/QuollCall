@@ -179,10 +179,19 @@ class Client:
     # -- lifecycle --------------------------------------------------------
 
     def start(self) -> None:
-        """Start the background worker (idempotent). Safe while telemetry is off."""
+        """Start the background worker (idempotent). Safe while telemetry is off.
+
+        A worker that is still alive after a ``stop()`` whose join timed out is
+        resumed rather than duplicated; a fresh worker is created only once the
+        previous one has exited.
+        """
         self._check_fork()
         with self._mu:
-            if self._worker is not None:
+            worker = self._worker
+            if worker is not None:
+                if worker.stop.is_set():
+                    worker.stop.clear()
+                    worker.wake.set()
                 return
             worker = _Worker(pid=os.getpid())
             worker.thread = threading.Thread(target=self._schedule, args=(worker,), name="quollcall", daemon=True)
@@ -195,7 +204,10 @@ class Client:
         The worker handle, the stop flag and the active attempt's cancellation
         are taken under one lock, so a worker cannot begin a new attempt (and
         register a new token) after ``stop()`` has cancelled the old one. A
-        worker told to stop retires its own handle when it exits.
+        worker told to stop retires its own handle when it exits, so the handle
+        stays in place while a join that timed out leaves the worker alive: a
+        later ``start()`` then attaches to the stopping worker instead of
+        creating a second one. Once it has exited, ``start()`` begins afresh.
         """
         self._check_fork()
         with self._mu:
@@ -209,9 +221,6 @@ class Client:
         thread = worker.thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout)
-            with self._mu:
-                if self._worker is worker and worker.stop.is_set():
-                    self._worker = None
 
     def __enter__(self) -> "Client":
         self.start()

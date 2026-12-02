@@ -51,8 +51,11 @@ preview = client.preview_telemetry(level=2, policy_version=1, metrics={"reposito
   connection, an unread or truncated response body) raises `DeliveryUncertainError`, never `CancelledError`; so
   does running out of attempts after a 429/5xx (its `status` and `retry_after` are copied, and the response is
   `__cause__`). Definitive 4xx responses are raised at once as `ResponseError`. The deadline is checked between
-  phases and also aborts the socket, including while a response body is being read, but DNS resolution and
-  connection set-up are only bounded by the 5 s connect timeout.
+  phases and also aborts the socket, including while a response body is being read, but connection set-up is
+  only bounded by the 5 s connect timeout, and DNS resolution is not bounded by it at all (a hostname lookup can
+  block for as long as the resolver's own retry schedule allows). A deadline that fires before any byte of the
+  request has been written stays `CancelledError`; once the request has been transmitted it is
+  `DeliveryUncertainError`.
 - **Fork safety:** after `fork()` (gunicorn, multiprocessing) call `start()` in the child. Several processes sharing one
   `data_dir` share one identity; each re-reads `schedule.json` before sending so a sibling's recent report wins.
   This is best effort, not a lock, so prefer starting the client in one process.
@@ -72,5 +75,6 @@ preview = client.preview_telemetry(level=2, policy_version=1, metrics={"reposito
 ```sh
 scripts/test.sh                      # unit tests in python:3.13-alpine (pass an image to choose another)
 scripts/interop.sh                   # real Go collector + Go SDK cross-check (docker)
+scripts/smoke.sh                     # build, install and import the wheel (docker)
 pip install .                        # local install; not published to PyPI
 ```

@@ -20,6 +20,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: sdk-python/scripts/test.sh "${{ matrix.image }}"
+  python-smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        image: ["python:3.10-alpine", "python:3.13-alpine", "python:3.13-slim"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: sdk-python/scripts/smoke.sh "${{ matrix.image }}"
   python-interop:
     runs-on: ubuntu-latest
     steps:
