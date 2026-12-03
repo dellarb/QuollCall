@@ -141,13 +141,15 @@ func adminError(w http.ResponseWriter, err error, json bool) {
 	http.Error(w, strings.ReplaceAll(rejection.code, "_", " "), rejection.status)
 }
 
+const maxPageLimit = 200
+
 func parsePage(q url.Values) (Page, error) {
 	p := Page{Limit: 50}
 	for _, v := range []struct {
 		key      string
 		target   *int
 		min, max int
-	}{{"limit", &p.Limit, 1, 200}, {"offset", &p.Offset, 0, 100_000}} {
+	}{{"limit", &p.Limit, 1, maxPageLimit}, {"offset", &p.Offset, 0, 100_000}} {
 		if value := q.Get(v.key); value != "" {
 			n, err := strconv.Atoi(value)
 			if err != nil || n < v.min || n > v.max {

@@ -350,16 +350,29 @@
 <a class="export" href="{{.Base}}/export/feedback?{{.Query.Encode}}">Export CSV</a>
 </div>
 {{if .Query.Get "fingerprint"}}<p class="muted">From installation <a href="{{.Base}}/installations/{{.Query.Get "fingerprint"}}"><code>{{short (.Query.Get "fingerprint")}}</code></a> · <a href="{{.Base}}/feedback">Show all</a></p>{{end}}
-{{if .Feedback}}<div class="scroll"><table class="inbox">
-<thead><tr><th scope="col">Subject</th><th scope="col">Type</th><th scope="col">Priority</th><th scope="col">Received</th></tr></thead>
+{{if .Feedback}}
+<form method="post" id="feedback-selection" class="actions feedback-selection" aria-label="Bulk feedback actions">
+{{template "csrf" .}}<span class="muted">With selected</span>
+<button class="quiet small" name="op" value="unread">Mark unread</button>
+<button class="quiet small" name="op" value="archive">Archive</button>
+</form>
+<div class="scroll"><table class="inbox">
+<thead><tr><th scope="col">Select</th><th scope="col">Subject</th><th scope="col">Type</th><th scope="col">Priority</th><th scope="col">Received</th><th scope="col" class="num">Actions</th></tr></thead>
 <tbody>{{range .Feedback}}<tr class="{{.Status}}">
-<td><a href="{{$.Base}}/feedback/{{.ID}}">{{if .Subject}}{{.Subject}}{{else}}Feedback #{{.ID}}{{end}}</a>{{if eq .Status "new"}} <span class="stamp due">New</span>{{else if eq .Status "archived"}} <span class="stamp off">Archived</span>{{end}}</td>
-<td>{{.Type}}</td><td>{{if eq .Priority "high"}}<span class="stamp">High</span>{{else}}{{.Priority}}{{end}}</td><td class="nowrap">{{stamp .Received}}</td></tr>{{end}}</tbody></table></div>
+<td class="feedback-checkbox"><input type="checkbox" form="feedback-selection" name="id" value="{{.ID}}" aria-label="Select {{template "feedbackSubject" .}}"></td>
+<td class="subject"><a href="{{$.Base}}/feedback/{{.ID}}">{{template "feedbackSubject" .}}</a>{{if eq .Status "new"}} <span class="stamp due">New</span>{{else if eq .Status "archived"}} <span class="stamp off">Archived</span>{{end}}</td>
+<td>{{.Type}}</td><td>{{if eq .Priority "high"}}<span class="stamp">High</span>{{else}}{{.Priority}}{{end}}</td><td class="nowrap">{{stamp .Received}}</td>
+<td class="end nowrap"><form method="post" aria-label="Actions for {{template "feedbackSubject" .}}">{{template "csrf" $}}<input type="hidden" name="id" value="{{.ID}}">
+<button class="quiet small" name="op" value="unread">Mark unread</button>
+{{if eq .Status "archived"}}<button class="quiet small" name="op" value="unarchive">Unarchive</button>{{else}}<button class="quiet small" name="op" value="archive">Archive</button>{{end}}
+</form></td></tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">No feedback here.</p>{{end}}{{template "pageLinks" .}}{{end}}
+
+{{define "feedbackSubject"}}{{if .Subject}}{{.Subject}}{{else}}Feedback #{{.ID}}{{end}}{{end}}
 
 {{define "message"}}
 {{with .Message}}
-<div class="title-row"><h2 class="page-title">{{if .Subject}}{{.Subject}}{{else}}Feedback #{{.ID}}{{end}}</h2>{{if eq .Status "archived"}}<span class="stamp off">Archived</span>{{end}}
+<div class="title-row"><h2 class="page-title">{{template "feedbackSubject" .}}</h2>{{if eq .Status "archived"}}<span class="stamp off">Archived</span>{{end}}
 <form method="post" class="actions">{{template "csrf" $}}<button class="quiet" name="op" value="unread">Mark unread</button>{{if eq .Status "archived"}}<button class="quiet" name="op" value="unarchive">Unarchive</button>{{else}}<button class="quiet" name="op" value="archive">Archive</button>{{end}}</form></div>
 <p class="meta">{{.Type}} · {{stamp .Received}} · version {{or .Version "—"}} · <a href="{{$.Base}}/installations/{{.Fingerprint}}">installation <code>{{short .Fingerprint}}</code></a></p>
 <div class="detail">

@@ -186,6 +186,59 @@ func TestFeedbackInboxActions(t *testing.T) {
 	check("read", 0)
 }
 
+func TestFeedbackInboxSelection(t *testing.T) {
+	beginParallel(t)
+	s, now := fixture(t)
+	a := adminFixture(t, s)
+	browser := operatorFixture(a)
+	h, _ := NewIngest(s, "", testLimits)
+	addProduct(t, s, "other", Settings{Proof: ptr(0)})
+	for _, product := range []string{"demo", "demo", "demo", "other"} {
+		key := newKey(t)
+		status(t, h, signed(t, protocol.FeedbackPath, envelope(t, key, product, now, feedbackData), key), 201, "accepted")
+	}
+
+	path := "/products/demo/feedback?limit=10&status=new&type=bug"
+	status(t, a, browser.request("GET", path, nil), 200, `form="feedback-selection" name="id" value="1" aria-label="Select Feedback #1"`)
+	form := url.Values{"op": {"archive"}, "id": {"1", "2", "4"}}
+	status(t, a, browser.request("POST", path, form), 403, "invalid csrf")
+	form.Set("_csrf", browser.csrf)
+
+	check := func(product string, id int64, want string) {
+		t.Helper()
+		f, err := s.feedbackItem(context.Background(), product, id)
+		if err != nil || f.Status != want {
+			t.Fatalf("%s feedback %d: got %q, want %q (%v)", product, id, f.Status, want, err)
+		}
+	}
+	post := func() {
+		t.Helper()
+		res := call(a, browser.request("POST", path, form))
+		if res.Code != 303 || res.Header().Get("Location") != path {
+			t.Fatalf("inbox redirect: %d %q", res.Code, res.Header().Get("Location"))
+		}
+	}
+
+	form["id"] = []string{"1", "invalid"}
+	status(t, a, browser.request("POST", path, form), 400, "")
+	check("demo", 1, "new")
+	form["id"] = []string{"1", "2", "4"}
+	post()
+	check("demo", 1, "archived")
+	check("demo", 2, "archived")
+	check("demo", 3, "new")
+	check("other", 4, "new")
+
+	form.Del("id")
+	post()
+	check("demo", 3, "new")
+	form.Set("op", "unread")
+	form.Set("id", "1")
+	post()
+	check("demo", 1, "new")
+	check("demo", 2, "archived")
+}
+
 func TestAdminOriginFallback(t *testing.T) {
 	beginParallel(t)
 	s, _ := fixture(t)

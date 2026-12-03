@@ -320,6 +320,7 @@ func (a *Admin) uiRoutes() {
 	product("POST", "/installations/{fingerprint}", a.installationUpdate)
 	product("GET", "/metrics/{metric}", a.metricPage)
 	product("POST", "/metrics/{metric}", a.metricUpdate)
+	product("POST", "/feedback", a.feedbackInboxUpdate)
 	product("GET", "/feedback/{id}", a.feedbackPage)
 	product("POST", "/feedback/{id}", a.feedbackUpdate)
 	product("GET", "/export/{table}", a.export)
@@ -508,6 +509,31 @@ func (a *Admin) feedbackPage(w http.ResponseWriter, r *http.Request, p Product) 
 	return a.html(w, r, dashboardView{Page: "message", Title: "Feedback", Product: p, Message: f, Deliveries: deliveries})
 }
 
+var feedbackActionStatus = map[string]string{"unread": "new", "archive": "archived", "unarchive": "read"}
+
+func (a *Admin) feedbackInboxUpdate(w http.ResponseWriter, r *http.Request, p Product) error {
+	status := feedbackActionStatus[r.PostForm.Get("op")]
+	selected := r.PostForm["id"]
+	if status == "" || len(selected) > maxPageLimit {
+		return errInvalid
+	}
+	ids := make([]int64, 0, len(selected))
+	for _, value := range selected {
+		id, err := parseID(value)
+		if err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) > 0 {
+		if err := a.store.setFeedbackStatus(r.Context(), p.Slug, status, ids); err != nil {
+			return err
+		}
+	}
+	http.Redirect(w, r, r.URL.RequestURI(), http.StatusSeeOther)
+	return nil
+}
+
 func (a *Admin) feedbackUpdate(w http.ResponseWriter, r *http.Request, p Product) error {
 	id, err := parseID(r.PathValue("id"))
 	if err != nil {
@@ -528,7 +554,7 @@ func (a *Admin) feedbackUpdate(w http.ResponseWriter, r *http.Request, p Product
 			return err
 		}
 	case "unread", "archive", "unarchive":
-		status := map[string]string{"unread": "new", "archive": "archived", "unarchive": "read"}[r.PostForm.Get("op")]
+		status := feedbackActionStatus[r.PostForm.Get("op")]
 		if err := a.store.editFeedback(ctx, p.Slug, id, FeedbackEdit{Status: &status}); err != nil {
 			return err
 		}

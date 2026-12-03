@@ -151,7 +151,12 @@ td.end { text-align: right; }
 td.end form { display: inline; }
 tr.cancelled td { color: var(--ink-3); }
 tr.cancelled td:first-child, tr.cancelled td:first-child a { text-decoration: line-through; text-decoration-thickness: 1px; color: var(--ink-3); }
-.inbox tr.new td:first-child a { font-weight: 700; }
+.feedback-selection { margin-bottom: .85rem; }
+.inbox td { vertical-align: middle; }
+.inbox .feedback-checkbox { width: 1%; text-align: center; }
+.inbox .subject { overflow-wrap: anywhere; }
+.inbox tr:has(:checked) { background: var(--blue-soft); }
+.inbox tr.new .subject a { font-weight: 700; }
 .inbox tr.archived td { color: var(--ink-3); }
 .pairs span, .versions span { display: inline-block; margin-right: .9rem; white-space: nowrap; }
 a.due { display: inline-block; min-width: 1.8rem; padding: 0 .4rem; background: var(--yellow); color: var(--ink); text-align: center; font-weight: 700; text-decoration: none; border-radius: 2px; }

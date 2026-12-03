@@ -274,6 +274,17 @@ func (s *Store) editFeedback(ctx context.Context, product string, id int64, edit
 	return changed(result, err, sql.ErrNoRows)
 }
 
+func (s *Store) setFeedbackStatus(ctx context.Context, product, status string, ids []int64) error {
+	args := make([]any, 0, 2+len(ids))
+	args = append(args, status, product)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	placeholders := strings.Repeat("?,", len(ids)-1) + "?"
+	_, err := s.db.ExecContext(ctx, "UPDATE feedback SET status=? WHERE product=? AND id IN ("+placeholders+")", args...)
+	return err
+}
+
 func (s *Store) deleteFeedback(ctx context.Context, product string, id int64) error {
 	result, err := s.db.ExecContext(ctx, "DELETE FROM feedback WHERE product=? AND id=?", product, id)
 	return changed(result, err, sql.ErrNoRows)
