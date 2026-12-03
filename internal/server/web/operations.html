@@ -1,8 +1,22 @@
 {{/* SPDX-License-Identifier: AGPL-3.0-only */}}
 {{define "system"}}
 <h1 class="page-title">System</h1>
-{{if .Ops.CapacityLimited}}<p class="alert">Storage is full, so new reports are being refused. Free space or raise the limit.</p>{{end}}
-<section class="section" aria-labelledby="storage">
+<nav class="tabs system-tabs" aria-label="System settings">
+<a href="/system" {{if eq .SystemSection ""}}aria-current="page"{{end}}>Storage &amp; Backups</a>
+<a href="/system/connectors" {{if eq .SystemSection "connectors"}}aria-current="page"{{end}}>Connectors</a>
+<a href="/system/defaults" {{if eq .SystemSection "defaults"}}aria-current="page"{{end}}>Product Defaults</a>
+<a href="/system/redirect" {{if eq .SystemSection "redirect"}}aria-current="page"{{end}}>Public Redirect</a>
+</nav>
+{{if eq .SystemSection ""}}{{template "systemStorage" .}}
+{{else if eq .SystemSection "connectors"}}{{template "systemConnectors" .}}
+{{else if eq .SystemSection "defaults"}}{{template "systemDefaults" .}}
+{{else if eq .SystemSection "redirect"}}{{template "systemRedirect" .}}
+{{end}}
+{{end}}
+
+{{define "systemStorage"}}
+{{if .Ops.CapacityLimited}}<p class="alert" role="alert">Storage is full, so new reports are being refused. Free space or raise the limit.</p>{{end}}
+<section aria-labelledby="storage">
 <h2 id="storage">Storage</h2>
 <div class="meter">
 <svg viewBox="0 0 100 4" preserveAspectRatio="none" role="img" aria-label="{{bytes .Ops.DatabaseBytes}} of {{bytes .Ops.CapacityBytes}} used">
@@ -11,18 +25,10 @@
 <p><strong>{{bytes .Ops.DatabaseBytes}}</strong> of {{bytes .Ops.CapacityBytes}} used <span class="muted">· write-ahead log {{bytes .Ops.WALBytes}}</span></p>
 </div>
 <dl class="facts">
-{{if .PublicURL}}<div class="full"><dt>Collection URL</dt><dd><code>{{.PublicURL}}</code></dd></div>{{end}}
+{{if .PublicURL}}<div class="full"><dt>Collection URL</dt><dd><code class="break">{{.PublicURL}}</code></dd></div>{{end}}
 <div><dt>Last cleanup failure</dt><dd {{if .Ops.MaintenanceFailure}}class="bad"{{end}}>{{stamp .Ops.MaintenanceFailure}}</dd></div>
 <div><dt>Alerts dropped since start</dt><dd {{if .Ops.DroppedAlerts}}class="bad"{{end}}>{{.Ops.DroppedAlerts}}</dd></div>
 </dl>
-</section>
-<section class="section" id="redirect" aria-labelledby="redirect-h">
-<h2 id="redirect-h">Public root redirect</h2>
-<p class="hint">Visitors to the collection server's root URL will be temporarily redirected. Leave blank to return 404.</p>
-<form method="post" action="/system/redirect" class="stack">{{template "csrf" .}}
-<label>Redirect URL <input type="url" name="url" value="{{.RedirectURL}}" maxlength="2048" placeholder="https://example.com/"></label>
-<div class="actions"><button>Save redirect</button></div>
-</form>
 </section>
 <section class="section" id="backups" aria-labelledby="backups-h">
 <h2 id="backups-h">Backups</h2>
@@ -38,36 +44,82 @@
 <form method="post" action="/backups/run">{{template "csrf" .}}<button>Back up now</button></form>
 </div>
 </section>
-<section class="section" id="connectors" aria-labelledby="connectors-h">
+{{end}}
+
+{{define "systemConnectors"}}
+<section id="connectors" aria-labelledby="connectors-h">
+<div class="connector-toolbar">
+<div>
 <h2 id="connectors-h">Connectors</h2>
+<p class="hint">Shared destinations for product alerts.</p>
+</div>
+<button type="button" popovertarget="add-connector">Add connector</button>
+</div>
+<div class="connector-popover" id="add-connector" popover role="dialog" aria-labelledby="add-connector-title">
+<h3 id="add-connector-title" tabindex="-1" autofocus>Add connector</h3>
+<form method="post" action="/system/connectors" class="stack dest">
+{{template "csrf" .}}{{template "transportFields" (newDestination)}}
+<div class="actions"><button>Add connector</button><button type="button" class="quiet" popovertarget="add-connector" popovertargetaction="hide">Close</button></div>
+</form>
+</div>
 {{if .Connectors}}
+<table class="connectors">
+<thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Used by</th><th scope="col"><span class="vh">Actions</span></th></tr></thead>
+<tbody>
+{{range .Connectors}}
+<tr>
+<td><strong>{{.Name}}</strong>{{if .IsDefault}}<br><span class="stamp">System default</span>{{end}}</td>
+<td>{{if eq .Kind "webhook"}}Webhook{{else if eq .Kind "mammoth"}}Mammoth Mail{{else if eq .Kind "telegram"}}Telegram{{else}}{{.Kind}}{{end}}</td>
+<td>{{if .UsedBy}}{{.UsedBy}}{{else}}<span class="muted">None</span>{{end}}</td>
+<td class="end">
+<button type="button" class="quiet small" popovertarget="edit-{{.ID}}" aria-label="Edit {{.Name}}">Edit</button>
+<div class="connector-popover" id="edit-{{.ID}}" popover role="dialog" aria-labelledby="edit-{{.ID}}-title">
+<h3 id="edit-{{.ID}}-title" tabindex="-1" autofocus>Edit {{.Name}}</h3>
+<form method="post" action="/system/connectors/{{.ID}}" class="stack dest">
+{{template "csrf" $}}{{template "transportFields" .Destination}}
+<div class="actions">
+<button name="op" value="save">Save connector</button>
+<button type="button" class="quiet" popovertarget="edit-{{.ID}}" popovertargetaction="hide">Close</button>
+{{if not .UsedBy}}<button class="danger" name="op" value="delete" formnovalidate>Delete</button>{{end}}
+</div>
+</form>
+</div>
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
 <form method="post" action="/system/connectors/default" class="inline connector-default">
 {{template "csrf" .}}
 <label>System default connector <select name="connector">
 <option value="">No default</option>
 {{range .Connectors}}<option value="{{.ID}}" {{if .IsDefault}}selected{{end}}>{{.Name}}</option>{{end}}
 </select></label>
-<button>Save default</button>
+<button class="quiet">Save default</button>
 </form>
+{{else}}
+<p class="empty">No connectors yet. Add one to send alerts from any product.</p>
 {{end}}
-{{range .Connectors}}
-<details class="disclosure">
-<summary><strong>{{.Name}}</strong> <span class="stamp">{{.Kind}}</span>{{if .UsedBy}} <span class="muted">Used by {{.UsedBy}}</span>{{end}}</summary>
-<form method="post" action="/system/connectors/{{.ID}}" class="stack dest">
-{{template "csrf" $}}{{template "transportFields" .Destination}}
-<div class="actions"><button name="op" value="save">Save connector</button>{{if not .UsedBy}}<button class="danger" name="op" value="delete" formnovalidate>Delete</button>{{end}}</div>
-</form></details>{{end}}
-<details class="disclosure" {{if not .Connectors}}open{{end}}><summary>Add connector</summary>
-<form method="post" action="/system/connectors" class="stack dest">
-{{template "csrf" .}}{{template "transportFields" (newDestination)}}
-<div class="actions"><button>Add connector</button></div>
-</form></details>
 </section>
-<section class="section" id="defaults" aria-labelledby="defaults-h">
+{{end}}
+
+{{define "systemDefaults"}}
+<section id="defaults" aria-labelledby="defaults-h">
 <h2 id="defaults-h">Defaults for all products</h2>
 <form method="post" action="/settings" class="stack">
 {{template "csrf" .}}{{template "settingFields" (pair .Global .Global false)}}
 <div class="actions"><button>Save defaults</button></div>
+</form>
+</section>
+{{end}}
+
+{{define "systemRedirect"}}
+<section class="system-redirect" id="redirect" aria-labelledby="redirect-h">
+<h2 id="redirect-h">Public root redirect</h2>
+<p class="hint">Visitors to the collection server's root URL will be temporarily redirected. Leave blank to return 404.</p>
+<form method="post" action="/system/redirect" class="stack">{{template "csrf" .}}
+<label>Redirect URL <input type="url" name="url" value="{{.RedirectURL}}" maxlength="2048" placeholder="https://example.com/"></label>
+<div class="actions"><button>Save redirect</button></div>
 </form>
 </section>
 {{end}}
@@ -89,10 +141,10 @@
 {{end}}
 </div>
 {{template "feedbackAlertFields" .AlertRules}}
-<div class="actions"><button>Save alert rules</button> <a href="/system#connectors">Manage connectors</a></div>
+<div class="actions"><button>Save alert rules</button> <a href="/system/connectors">Manage connectors</a></div>
 </form>
 {{else}}
-<p class="muted">To share an alert destination across products, <a href="/system#connectors">add a connector in System</a>.</p>
+<p class="muted">To share an alert destination across products, <a href="/system/connectors">add a connector in System</a>.</p>
 {{end}}
 {{range .Destinations}}
 <details class="disclosure">

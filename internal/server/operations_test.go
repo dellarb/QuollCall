@@ -160,6 +160,31 @@ func TestNotificationSettingsAndInterruption(t *testing.T) {
 	}
 }
 
+func TestSystemSections(t *testing.T) {
+	beginParallel(t)
+	s, _ := fixture(t)
+	a := adminFixture(t, s)
+	browser := operatorFixture(a)
+	sections := []struct{ path, content string }{
+		{"/system", "Back up now"},
+		{"/system/connectors", "No connectors yet."},
+		{"/system/defaults", "Save defaults"},
+		{"/system/redirect", "Save redirect"},
+	}
+	for _, section := range sections {
+		page := call(a, browser.request("GET", section.path, nil))
+		body := page.Body.String()
+		testsupport.Equal(t, page.Code, http.StatusOK, section.path)
+		testsupport.True(t, strings.Contains(body, `href="`+section.path+`" aria-current="page"`) &&
+			strings.Contains(body, section.content), "%s marks and displays the selected section", section.path)
+		for _, other := range sections {
+			if other != section {
+				testsupport.True(t, !strings.Contains(body, other.content), "%s omits %s controls", section.path, other.path)
+			}
+		}
+	}
+}
+
 func TestSharedAlertConnectors(t *testing.T) {
 	beginParallel(t)
 	s, now := fixture(t)
@@ -205,7 +230,7 @@ func TestSharedAlertConnectors(t *testing.T) {
 	post("/system/connectors/default", selection(protocol.RandomID()), 400)
 	post("/products/demo/connector", rules(primary, protocol.RandomID()), 400)
 	for path, expected := range map[string]string{
-		"/system":                 "Used by demo, pinned",
+		"/system/connectors":      ">demo, pinned</td>",
 		"/products/demo/settings": "Use system default (Primary)",
 	} {
 		w := call(a, browser.request("GET", path, nil))
@@ -300,7 +325,7 @@ func TestTelegramConnectorSettings(t *testing.T) {
 	status(t, a, browser.request("POST", edit, form), 303, "")
 	connector, err := s.alertConnector(ctx, connectors[0].ID)
 	testsupport.True(t, err == nil && connector.Kind == "telegram" && connector.URL == "" && connector.Secret == "123:new-secret", "keep only the Telegram credential")
-	page := call(a, browser.request("GET", "/system", nil))
+	page := call(a, browser.request("GET", settings, nil))
 	body := page.Body.String()
 	testsupport.True(t, page.Code == 200 && strings.Contains(body, `value="telegram" selected`) &&
 		strings.Contains(body, "@ops_alerts") && !strings.Contains(body, "123:new-secret") && !strings.Contains(body, "private-endpoint"), "render Telegram edit without credentials")

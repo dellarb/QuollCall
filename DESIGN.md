@@ -208,7 +208,7 @@ The layout is a single centred column, up to 76rem wide with a 1.25rem gutter (0
 
 **Information architecture:**
 - **Products:** the home table, showing reporting in the last 7 days and unread feedback, plus a new-product form.
-- **System:** storage, backups and the defaults for all products.
+- **System:** tabs for Storage & Backups, Connectors, Product Defaults and Public Redirect. Shared connectors are listed in a ruled table with popups for adding or editing a destination.
 - **API tokens.**
 - **Per-product tabs:** Overview, Installations, Metrics, Errors, Feedback and Settings. Settings includes alert destinations.
 - **Filters:** they collapse into a disclosure whose summary states the active window, such as "Last 30 days · all environments".

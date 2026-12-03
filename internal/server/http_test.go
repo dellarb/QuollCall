@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+
+	"github.com/dellarb/quollcall/internal/testsupport"
 )
 
 func TestSeparateListeners(t *testing.T) {
@@ -37,8 +39,9 @@ func TestPublicRootRedirect(t *testing.T) {
 	public := Public(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(201) }, s)
 	status(t, public, httptest.NewRequest("GET", "/", nil), 404, "")
 	form := url.Values{"_csrf": {browser.csrf}, "url": {"https://example.com/welcome?from=quoll"}}
-	status(t, a, browser.request("POST", "/system/redirect", form), 303, "")
-	status(t, a, browser.request("GET", "/system", nil), 200, "https://example.com/welcome?from=quoll")
+	redirect := call(a, browser.request("POST", "/system/redirect", form))
+	testsupport.True(t, redirect.Code == 303 && redirect.Header().Get("Location") == "/system/redirect", "return to the public redirect tab")
+	status(t, a, browser.request("GET", "/system/redirect", nil), 200, "https://example.com/welcome?from=quoll")
 	w := call(public, httptest.NewRequest("GET", "/", nil))
 	if w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != form.Get("url") || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("redirect: %d %v", w.Code, w.Header())

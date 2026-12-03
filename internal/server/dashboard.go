@@ -67,6 +67,7 @@ type dashboardView struct {
 	Summaries                                  []productSummary
 	HeadlineEnvs                               []string
 	Section                                    string
+	SystemSection                              string
 }
 
 // productSummary is one row of the products table.
@@ -184,28 +185,8 @@ func (a *Admin) uiRoutes() {
 		}
 		return a.html(w, r, dashboardView{Page: "home", Title: "Products", Summaries: summaries})
 	})
-	register("GET /system", func(w http.ResponseWriter, r *http.Request) error {
-		settings, err := a.store.defaults(r.Context())
-		if err != nil {
-			return err
-		}
-		destination, err := a.store.redirectURL(r.Context())
-		if err != nil {
-			return err
-		}
-		ops, err := a.store.operations(r.Context())
-		if err != nil {
-			return err
-		}
-		if a.notifier != nil {
-			ops.DroppedAlerts = a.notifier.dropped.Load()
-		}
-		connectors, err := a.store.alertConnectors(r.Context())
-		if err != nil {
-			return err
-		}
-		return a.html(w, r, dashboardView{Page: "system", Title: "System", Global: settings, Ops: ops, Connectors: connectors, RedirectURL: destination})
-	})
+	register("GET /system", a.systemPage)
+	register("GET /system/{section}", a.systemPage)
 	register("GET /tokens", func(w http.ResponseWriter, r *http.Request) error {
 		tokens, err := a.store.tokens(r.Context())
 		if err != nil {
@@ -229,7 +210,7 @@ func (a *Admin) uiRoutes() {
 		if err = a.store.saveDefaults(r.Context(), s); err != nil {
 			return err
 		}
-		http.Redirect(w, r, "/system#defaults", 303)
+		http.Redirect(w, r, "/system/defaults", 303)
 		return nil
 	})
 	register("POST /system/redirect", func(w http.ResponseWriter, r *http.Request) error {
@@ -242,7 +223,7 @@ func (a *Admin) uiRoutes() {
 		if err := a.store.setSetting(r.Context(), "redirect_url", destination); err != nil {
 			return err
 		}
-		http.Redirect(w, r, "/system#redirect", http.StatusSeeOther)
+		http.Redirect(w, r, "/system/redirect", http.StatusSeeOther)
 		return nil
 	})
 	register("POST /backups/settings", a.backupSettingsUpdate)

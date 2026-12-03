@@ -19,6 +19,31 @@ func subscribed(events []string, kind string) bool {
 	return slices.Contains(events, kind)
 }
 
+func (a *Admin) systemPage(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	view := dashboardView{Page: "system", Title: "System", SystemSection: r.PathValue("section")}
+	var err error
+	switch view.SystemSection {
+	case "":
+		view.Ops, err = a.store.operations(ctx)
+		if a.notifier != nil {
+			view.Ops.DroppedAlerts = a.notifier.dropped.Load()
+		}
+	case "connectors":
+		view.Connectors, err = a.store.alertConnectors(ctx)
+	case "defaults":
+		view.Global, err = a.store.defaults(ctx)
+	case "redirect":
+		view.RedirectURL, err = a.store.redirectURL(ctx)
+	default:
+		return deny(http.StatusNotFound, "not_found")
+	}
+	if err != nil {
+		return err
+	}
+	return a.html(w, r, view)
+}
+
 func (a *Admin) backupSettingsUpdate(w http.ResponseWriter, r *http.Request) error {
 	interval, err := strconv.Atoi(r.PostForm.Get("interval"))
 	if err != nil {
@@ -132,7 +157,7 @@ func (a *Admin) alertConnectorUpdate(w http.ResponseWriter, r *http.Request) err
 			return err
 		}
 	}
-	http.Redirect(w, r, "/system#connectors", 303)
+	http.Redirect(w, r, "/system/connectors", 303)
 	return nil
 }
 
@@ -148,7 +173,7 @@ func (a *Admin) defaultAlertConnectorUpdate(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return err
 	}
-	http.Redirect(w, r, "/system#connectors", 303)
+	http.Redirect(w, r, "/system/connectors", 303)
 	return nil
 }
 
