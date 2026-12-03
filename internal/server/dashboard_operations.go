@@ -66,7 +66,7 @@ func (a *Admin) destinationUpdate(w http.ResponseWriter, r *http.Request, p Prod
 	if id != "" && !protocol.ID.MatchString(id) {
 		return errInvalid
 	}
-	back := "/products/" + p.Slug + "/settings#notifications"
+	back := "/products/" + p.Slug + "/settings/alerts"
 	if id != "" && form.Get("op") == "delete" {
 		if err := a.store.deleteDestination(ctx, p.Slug, id); err != nil {
 			return err
@@ -189,6 +189,6 @@ func (a *Admin) productConnectorUpdate(w http.ResponseWriter, r *http.Request, p
 	if err := a.store.saveProductAlertRules(r.Context(), p.Slug, rules); err != nil {
 		return err
 	}
-	http.Redirect(w, r, "/products/"+p.Slug+"/settings#notifications", 303)
+	http.Redirect(w, r, "/products/"+p.Slug+"/settings/alerts", 303)
 	return nil
 }

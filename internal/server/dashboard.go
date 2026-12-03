@@ -67,7 +67,7 @@ type dashboardView struct {
 	Summaries                                  []productSummary
 	HeadlineEnvs                               []string
 	Section                                    string
-	SystemSection                              string
+	SystemSection, SettingsSection             string
 }
 
 // productSummary is one row of the products table.
@@ -275,6 +275,7 @@ func (a *Admin) uiRoutes() {
 	}
 	product("GET", "", a.productPage)
 	product("GET", "/{section}", a.productPage)
+	product("GET", "/settings/{settingsSection}", a.productPage)
 	product("POST", "/settings", func(w http.ResponseWriter, r *http.Request, p Product) error {
 		settings, err := settingsForm(r.PostForm)
 		if err != nil {
@@ -313,7 +314,10 @@ func (a *Admin) uiRoutes() {
 
 func (a *Admin) productPage(w http.ResponseWriter, r *http.Request, p Product) error {
 	ctx, query := r.Context(), r.URL.Query()
-	view := dashboardView{Product: p, Page: r.PathValue("section"), Query: query, Title: p.Name}
+	view := dashboardView{Product: p, Page: r.PathValue("section"), SettingsSection: r.PathValue("settingsSection"), Query: query, Title: p.Name}
+	if view.SettingsSection != "" {
+		view.Page = "settings"
+	}
 	page, err := parsePage(query)
 	if err != nil {
 		return err
@@ -360,6 +364,9 @@ func (a *Admin) productPage(w http.ResponseWriter, r *http.Request, p Product) e
 			}
 		}
 	case "settings":
+		if view.SettingsSection != "" && view.SettingsSection != "alerts" && view.SettingsSection != "delete" {
+			return deny(http.StatusNotFound, "not_found")
+		}
 		view.Global, err = a.store.defaults(ctx)
 		if err != nil {
 			return err

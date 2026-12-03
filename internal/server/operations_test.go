@@ -141,7 +141,7 @@ func TestNotificationSettingsAndInterruption(t *testing.T) {
 	cfg := url.Values{"_csrf": {browser.csrf}, "name": {"Fixture"}, "kind": {"webhook"},
 		"url": {"https://notify.example/secret-suffix"}, "secret": {"secret-token"}, "event": {"feedback"}}
 	status(t, a, browser.request("POST", "/products/demo/destinations", cfg), 303, "")
-	w := call(a, browser.request("GET", "/products/demo/settings", nil))
+	w := call(a, browser.request("GET", "/products/demo/settings/alerts", nil))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Fixture") ||
 		strings.Contains(w.Body.String(), "secret-token") || strings.Contains(w.Body.String(), "secret-suffix") {
 		t.Fatalf("notification dashboard leaked config or unavailable: %d", w.Code)
@@ -158,6 +158,30 @@ func TestNotificationSettingsAndInterruption(t *testing.T) {
 	if scalar(t, s, "SELECT count(*) FROM notification_deliveries WHERE state='interrupted'") != 1 {
 		t.Fatal("interrupted delivery reported incorrectly")
 	}
+}
+
+func TestProductSettingsSections(t *testing.T) {
+	beginParallel(t)
+	s, _ := fixture(t)
+	a := adminFixture(t, s)
+	browser := operatorFixture(a)
+	sections := []struct{ path, content string }{
+		{"/products/demo/settings", "Save settings"},
+		{"/products/demo/settings/alerts", "Recent alerts"},
+		{"/products/demo/settings/delete", "Permanently delete"},
+	}
+	for _, section := range sections {
+		page := call(a, browser.request("GET", section.path, nil))
+		body := page.Body.String()
+		testsupport.Equal(t, page.Code, http.StatusOK, section.path)
+		testsupport.True(t, strings.Contains(body, `href="`+section.path+`" aria-current="page"`) && strings.Contains(body, section.content), "%s marks and displays the selected section", section.path)
+		for _, other := range sections {
+			if other != section {
+				testsupport.True(t, !strings.Contains(body, other.content), "%s omits %s controls", section.path, other.path)
+			}
+		}
+	}
+	status(t, a, browser.request("GET", "/products/demo/settings/unknown", nil), http.StatusNotFound, "")
 }
 
 func TestSystemSections(t *testing.T) {
@@ -230,8 +254,8 @@ func TestSharedAlertConnectors(t *testing.T) {
 	post("/system/connectors/default", selection(protocol.RandomID()), 400)
 	post("/products/demo/connector", rules(primary, protocol.RandomID()), 400)
 	for path, expected := range map[string]string{
-		"/system/connectors":      ">demo, pinned</td>",
-		"/products/demo/settings": "Use system default (Primary)",
+		"/system/connectors":             ">demo, pinned</td>",
+		"/products/demo/settings/alerts": "Use system default (Primary)",
 	} {
 		w := call(a, browser.request("GET", path, nil))
 		body := w.Body.String()

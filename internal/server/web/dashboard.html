@@ -130,6 +130,13 @@
 {{define "numberField"}}<label>{{.Label}} <span class="unit-input"><input type="number" name="{{.Key}}" min="{{.Min}}" max="{{.Max}}" placeholder="{{.Default}}" value="{{.Value}}"><span class="unit">{{.Unit}}</span></span></label>{{end}}
 
 {{define "productSettings"}}
+<h2 class="page-title">Settings</h2>
+<nav class="tabs system-tabs" aria-label="Product settings">
+<a href="{{.Base}}/settings" {{if eq .SettingsSection ""}}aria-current="page"{{end}}>General</a>
+<a href="{{.Base}}/settings/alerts" {{if eq .SettingsSection "alerts"}}aria-current="page"{{end}}>Alerts</a>
+<a href="{{.Base}}/settings/delete" {{if eq .SettingsSection "delete"}}aria-current="page"{{end}}>Delete product</a>
+</nav>
+{{if eq .SettingsSection ""}}
 <form method="post" action="{{.Base}}/settings" class="stack">
 {{template "csrf" .}}
 <fieldset class="group"><legend>Product</legend>
@@ -139,7 +146,9 @@
 {{template "settingFields" (pair .Product.Settings .Global true)}}
 <div class="actions"><button>Save settings</button></div>
 </form>
+{{else if eq .SettingsSection "alerts"}}
 {{template "notifications" .}}
+{{else if eq .SettingsSection "delete"}}
 <details class="group danger-zone"><summary>Delete this product</summary>
 <form method="post" action="{{.Base}}/delete" class="stack">
 {{template "csrf" .}}
@@ -147,6 +156,7 @@
 <label>Type the product name to confirm: <code>{{.Product.Name}}</code> <input name="confirm" autocomplete="off" required></label>
 <div class="actions"><button class="danger big">Permanently delete {{.Product.Name}}</button></div>
 </form></details>
+{{end}}
 {{end}}
 
 {{define "environment"}}<label>Environment <select name="environment"><option value="">All</option>
