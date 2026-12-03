@@ -58,9 +58,11 @@
 {{define "home"}}
 <h1 class="page-title">Products</h1>
 {{if .Summaries}}<div class="scroll"><table>
-<thead><tr><th scope="col">Product</th><th scope="col">Slug</th><th scope="col">Go to</th><th scope="col" class="num">Reporting, 7 days</th><th scope="col" class="num">Unread feedback</th></tr></thead>
+<thead><tr><th scope="col">Product</th><th scope="col">Slug</th><th scope="col" class="num">Reporting, 7 days</th><th scope="col" class="num">Unread feedback</th><th scope="col" class="product-links-heading">Go to</th></tr></thead>
 <tbody>{{range .Summaries}}<tr>
 <td><a class="strong" href="/products/{{.Slug}}">{{.Name}}</a></td><td><code>{{.Slug}}</code></td>
+<td class="num">{{.Reporting7}}</td>
+<td class="num">{{if .Unread}}<a class="due" href="/products/{{.Slug}}/feedback?status=new">{{.Unread}}</a>{{else}}<span class="muted">0</span>{{end}}</td>
 <td><nav class="product-links" aria-label="{{.Name}} pages">
 <a class="installations-link" href="/products/{{.Slug}}/installations" aria-label="{{.Name}} installations" title="Installations"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3 6 21M18 3l-4 18M4 9h16M3 15h16"/></svg></a>
 <a class="metrics-link" href="/products/{{.Slug}}/metrics" aria-label="{{.Name}} metrics" title="Metrics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V14h4v6zM10 20V9h4v11zM16 20V4h4v16z"/></svg></a>
@@ -68,8 +70,6 @@
 <a class="feedback-link" href="/products/{{.Slug}}/feedback" aria-label="{{.Name}} feedback" title="Feedback"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM3 6l9 7 9-7"/></svg></a>
 <a class="settings-link" href="/products/{{.Slug}}/settings" aria-label="{{.Name}} settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 3h5l.6 2.4 2 .9 2.2-1.3 3 4.3-1.8 1.8v1.8l1.8 1.8-3 4.3-2.2-1.3-2 .9-.6 2.4h-5l-.6-2.4-2-.9-2.2 1.3-3-4.3 1.8-1.8v-1.8L2.7 9.3l3-4.3 2.2 1.3 2-.9L9.5 3z"/><circle cx="12" cy="12" r="3"/></svg></a>
 </nav></td>
-<td class="num">{{.Reporting7}}</td>
-<td class="num">{{if .Unread}}<a class="due" href="/products/{{.Slug}}/feedback?status=new">{{.Unread}}</a>{{else}}<span class="muted">0</span>{{end}}</td>
 </tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">No products yet. Create one, then point an SDK at its slug.</p>{{end}}
 <section class="section">
