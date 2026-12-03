@@ -30,7 +30,7 @@ func TestLocalLoad(t *testing.T) {
 	var clock atomic.Int64
 	s.now = func() time.Time { return time.UnixMilli(clock.Load()).UTC() }
 	h, _ := NewIngest(s, "127.0.0.1/32", testLimits)
-	listener := httptest.NewServer(Public(h.ServeHTTP))
+	listener := httptest.NewServer(Public(h.ServeHTTP, s))
 	defer listener.Close()
 	const installations = 1000
 	keys := make([]ed25519.PrivateKey, installations)

@@ -216,7 +216,7 @@ func TestSafeAccessLogging(t *testing.T) {
 	s, now := fixture(t)
 	h, _ := NewIngest(s, "", testLimits)
 	var logs bytes.Buffer
-	public := Public(LogIngest(h.ServeHTTP, log.New(&logs, "", 0)))
+	public := Public(LogIngest(h.ServeHTTP, log.New(&logs, "", 0)), s)
 	key := newKey(t)
 	e := envelope(t, key, "demo", now, strings.Replace(telemetryData, `"metrics":`, `"unknown":"raw-log-canary","metrics":`, 1))
 	send := func(e protocol.Envelope, valid bool, expect int, code string) {

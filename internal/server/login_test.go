@@ -36,7 +36,7 @@ func TestOperatorSignIn(t *testing.T) {
 	}
 	status(t, a, formRequest("GET", "/assets/style.css", nil), 200, ".login-form")
 	status(t, a, formRequest("GET", "/assets/archivo.woff2", nil), 200, "")
-	public := Public(func(http.ResponseWriter, *http.Request) {})
+	public := Public(func(http.ResponseWriter, *http.Request) {}, s)
 	status(t, public, formRequest("GET", "/login", nil), 404, "")
 
 	w = call(a, formRequest("GET", location, nil))

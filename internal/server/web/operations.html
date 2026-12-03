@@ -16,6 +16,14 @@
 <div><dt>Alerts dropped since start</dt><dd {{if .Ops.DroppedAlerts}}class="bad"{{end}}>{{.Ops.DroppedAlerts}}</dd></div>
 </dl>
 </section>
+<section class="section" id="redirect" aria-labelledby="redirect-h">
+<h2 id="redirect-h">Public root redirect</h2>
+<p class="hint">Visitors to the collection server's root URL will be temporarily redirected. Leave blank to return 404.</p>
+<form method="post" action="/system/redirect" class="stack">{{template "csrf" .}}
+<label>Redirect URL <input type="url" name="url" value="{{.RedirectURL}}" maxlength="2048" placeholder="https://example.com/"></label>
+<div class="actions"><button>Save redirect</button></div>
+</form>
+</section>
 <section class="section" id="backups" aria-labelledby="backups-h">
 <h2 id="backups-h">Backups</h2>
 <dl class="facts">

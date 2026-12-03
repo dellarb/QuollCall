@@ -156,7 +156,7 @@ func run() error {
 	default:
 		return errors.New("QUOLLCALL_LOG_LEVEL must be off or access")
 	}
-	public := server.HTTP(env("QUOLLCALL_PUBLIC_ADDR", ":8080"), server.Public(publicHandler))
+	public := server.HTTP(env("QUOLLCALL_PUBLIC_ADDR", ":8080"), server.Public(publicHandler, store))
 	admin, err := server.NewAdmin(store, os.Getenv("QUOLLCALL_ADMIN_USER"), hash, os.Getenv("QUOLLCALL_ADMIN_ORIGIN"))
 	if err != nil {
 		return err

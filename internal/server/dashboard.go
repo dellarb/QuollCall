@@ -38,7 +38,7 @@ var dashboard = template.Must(template.New("dashboard").Funcs(template.FuncMap{
 
 type dashboardView struct {
 	Page, Title, CSRF, Base, Secret, PublicURL string
-	Username, LoginError                       string
+	Username, LoginError, RedirectURL          string
 	OriginUnset                                bool
 	Product                                    Product
 	Products                                   []Product
@@ -189,6 +189,10 @@ func (a *Admin) uiRoutes() {
 		if err != nil {
 			return err
 		}
+		destination, err := a.store.redirectURL(r.Context())
+		if err != nil {
+			return err
+		}
 		ops, err := a.store.operations(r.Context())
 		if err != nil {
 			return err
@@ -200,7 +204,7 @@ func (a *Admin) uiRoutes() {
 		if err != nil {
 			return err
 		}
-		return a.html(w, r, dashboardView{Page: "system", Title: "System", Global: settings, Ops: ops, Connectors: connectors})
+		return a.html(w, r, dashboardView{Page: "system", Title: "System", Global: settings, Ops: ops, Connectors: connectors, RedirectURL: destination})
 	})
 	register("GET /tokens", func(w http.ResponseWriter, r *http.Request) error {
 		tokens, err := a.store.tokens(r.Context())
@@ -226,6 +230,19 @@ func (a *Admin) uiRoutes() {
 			return err
 		}
 		http.Redirect(w, r, "/system#defaults", 303)
+		return nil
+	})
+	register("POST /system/redirect", func(w http.ResponseWriter, r *http.Request) error {
+		destination := strings.TrimSpace(r.PostForm.Get("url"))
+		if destination != "" {
+			if _, err := endpointURL(destination); err != nil {
+				return err
+			}
+		}
+		if err := a.store.setSetting(r.Context(), "redirect_url", destination); err != nil {
+			return err
+		}
+		http.Redirect(w, r, "/system#redirect", http.StatusSeeOther)
 		return nil
 	})
 	register("POST /backups/settings", a.backupSettingsUpdate)

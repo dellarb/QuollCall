@@ -55,6 +55,15 @@ func (s *Store) setSetting(ctx context.Context, name string, value any) error {
 	return err
 }
 
+func (s *Store) redirectURL(ctx context.Context) (string, error) {
+	var destination string
+	err := loadJSON(ctx, s.db, "SELECT value FROM settings WHERE name='redirect_url'", &destination)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return destination, err
+}
+
 func (s *Store) operationalTime(ctx context.Context, name string) (int64, error) {
 	var ts int64
 	err := loadJSON(ctx, s.db, "SELECT value FROM settings WHERE name=?", &ts, name)
