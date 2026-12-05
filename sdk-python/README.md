@@ -37,8 +37,11 @@ preview = client.preview_telemetry(level=2, policy_version=1, metrics={"reposito
 - **Schedule:** report after consent, then every `interval` (default 24 h) plus up to 10 % jitter (max 1 h);
   restarts of the same version within `min(interval, 1 h)` are coalesced; a version change or re-consent reports
   at once; `Retry-After` defers the next report across restarts. The worker is one daemon thread; there are no
-  queues, and reports never overlap. Failures are logged at DEBUG on the `quollcall` logger (never payloads) and
-  never raised into the application.
+  queues, and reports never overlap. Delivery is logged on the `quollcall` logger and never raised into the
+  application: `INFO` when the collector accepts a report, `WARNING` naming the failure when delivery could not be
+  confirmed (including the HTTP status and collector code), and nothing at all for a `CancelledError` caused by a
+  consent change or `stop()`. Messages carry only the outcome and an exception class name, never payloads or the
+  installation identifier.
 - **Providers** run on the worker thread, only under positive consent. Return a small fresh snapshot (at most 50
   entries, metric names `[a-z][a-z0-9_]*`, numbers up to 1e12, booleans or label-like strings) and finish
   promptly. Do not call `stop()` from a provider. An exception skips that report.

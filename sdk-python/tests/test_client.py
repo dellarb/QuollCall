@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 import json
+import logging
 import os
 import socket
 import threading
@@ -132,6 +133,45 @@ def test_withdrawal_during_provider_discards_result(make_client, collector):
     release.set()
     c.stop(timeout=3)
     assert not collector.requests
+
+
+def test_automatic_delivery_logs_only_the_outcome(make_client, caplog):
+    """A failed or accepted report is reported to the log, without payload detail."""
+    from quollcall.client import _Worker
+
+    caplog.set_level(logging.INFO, logger="quollcall")
+    cases = [
+        (None, logging.INFO, "telemetry report accepted by QuollCall"),
+        (ResponseError(403, "ingestion_disabled"), logging.WARNING,
+         "telemetry delivery not confirmed: ResponseError (HTTP 403, ingestion_disabled)"),
+        (ResponseError(503, ""), logging.WARNING,
+         "telemetry delivery not confirmed: ResponseError (HTTP 503, no collector code)"),
+        (DeliveryUncertainError("private request details"), logging.WARNING,
+         "telemetry delivery not confirmed: DeliveryUncertainError"),
+        (CancelledError("consent changed"), None, None),
+        (RuntimeError("secret detail"), logging.WARNING, "telemetry report failed: RuntimeError"),
+    ]
+    for error, level, expected in cases:
+        c = make_client()
+        c.set_consent(2, 1)
+        worker = _Worker()
+
+        def report(*args, _error=error):
+            worker.stop.set()
+            if _error is not None:
+                raise _error
+
+        caplog.clear()
+        c._report = report
+        c._loop(worker)
+        records = [r for r in caplog.records if r.name == "quollcall"]
+        if level is None:
+            assert records == [], records  # cancellation is not a delivery failure
+        else:
+            assert [(r.levelno, r.getMessage()) for r in records] == [(level, expected)]
+        # Never leak provider values or the installation identifier.
+        assert "secret detail" not in caplog.text
+        assert "private request details" not in caplog.text
 
 
 def test_provider_exception_skips_report_and_worker_survives(make_client, collector):
