@@ -62,7 +62,7 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/assets/style.css", "/assets/archivo.woff2":
+	case "/assets/style.css", "/assets/archivo.woff2", "/assets/favicon.svg":
 		a.uiMux.ServeHTTP(w, r)
 		return
 	case "/login":

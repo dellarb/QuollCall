@@ -152,6 +152,15 @@ func (a *Admin) uiRoutes() {
 		w.Write(css)
 		return nil
 	})
+	register("GET /assets/favicon.svg", func(w http.ResponseWriter, r *http.Request) error {
+		icon, err := assets.ReadFile("web/favicon.svg")
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Write(icon)
+		return nil
+	})
 	register("GET /assets/archivo.woff2", func(w http.ResponseWriter, r *http.Request) error {
 		font, err := assets.ReadFile("web/archivo.woff2")
 		if err != nil {
