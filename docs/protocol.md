@@ -1,7 +1,11 @@
 # QuollCall wire protocol v1
 
-Send HTTPS POST requests to exactly `/v1/telemetry` or `/v1/feedback`, with no
-query, encoded path characters, or content encoding other than identity.
+The public listener answers three routes. Send HTTPS POST requests to exactly
+`/v1/telemetry` or `/v1/feedback`, with no query, encoded path characters, or
+content encoding other than identity. `GET /healthz` returns
+`{"status":"ok"}` and no internal detail. `GET /` returns a 307 redirect to
+the operator's configured public URL, or 404 when none is set. Every other
+path and method on the public listener is a 404 or 405.
 Use `Content-Type: application/json` with optional UTF-8 charset. Body limits
 are 16 KiB for telemetry and 32 KiB for feedback.
 
@@ -40,8 +44,11 @@ the high bit of the first digest byte. Use at least the required number.
 4. Eight unsigned big-endian nonce bytes.
 
 Reuse the nonce for the product/key. Registered identities remain valid at
-their admitted difficulty. Default difficulty is provisionally 22 and the v1
-server range is 0–26. Never let a remote requirement expand local work bounds.
+their admitted difficulty: the collector records the difficulty each identity
+was admitted at but does not re-check proof on later submissions, so raising a
+product's difficulty affects only new identities. Default difficulty is
+provisionally 22 and the v1 server range is 0–26. Never let a remote
+requirement expand local work bounds.
 
 Known-answer fixture (test key only):
 - Ed25519 seed hex `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`
@@ -70,7 +77,9 @@ underscores. Metric numbers have magnitude at most 10^12. Boolean and
 allowlisted categorical values retain their types. The collector drops
 disallowed categories, disabled metrics and type mismatches. Structurally
 invalid values are errors. Environment cardinality is capped at 32 and metric
-names and error codes at 250 each per product.
+names and error codes at 250 each per product. Versions are capped at 1,024
+per product; the least recently seen version is evicted to make room for a new
+one. See [limits](limits.md) for every bound.
 
 Example feedback data:
 

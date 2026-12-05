@@ -52,7 +52,7 @@ services:
         if [ -z "$$entries" ]; then chmod 700 /data; chown "$$DATA_UID:$$DATA_GID" /data; fi;
       fi'
   quollcall:
-    image: ghcr.io/dellarb/quollcall:latest
+    image: ghcr.io/dellarb/quollcall:1.0.0-rc.1
     depends_on:
       init-data:
         condition: service_completed_successfully
@@ -69,11 +69,12 @@ services:
     restart: unless-stopped
 ```
 
-Save this as `examples/simple/docker-compose.yml`. From the source checkout,
-build the image:
+Save this as `examples/simple/docker-compose.yml` (an identical copy is in the
+checkout). From the repository root, pull the published image, or build it:
 
 ```sh
-docker build -t ghcr.io/dellarb/quollcall:latest .
+docker pull ghcr.io/dellarb/quollcall:1.0.0-rc.1
+docker build -t ghcr.io/dellarb/quollcall:1.0.0-rc.1 .
 cd examples/simple
 ```
 
@@ -94,7 +95,7 @@ Run the independent Go consumer with Go 1.26 or newer. It reports only when
 opted in and sends the sample feedback after turning reporting off.
 
 ```sh
-cd examples/consumer
+cd ../../examples/consumer
 go run . -server http://127.0.0.1:8080 -local-http -product example \
   -opt-in -for 60s -feedback 'This feedback was submitted explicitly.'
 ```
@@ -152,14 +153,26 @@ tests stay skipped unless `QUOLLCALL_LOAD=1` or `QUOLLCALL_CALIBRATE=1`.
 - Interpret the dashboards as measurements of reporting installations.
   Counter gaps and lost history cannot be reconstructed.
   [Analytics definitions](docs/analytics.md)
+- Check every fixed bound and default in one place.
+  [Limits and defaults](docs/limits.md)
 - Stable installation IDs are pseudonymous. No IPs, user agents or raw
   telemetry request bodies are persisted. Explicit feedback may contain
   personal information. [Privacy details](docs/privacy.md)
 
 QuollCall does not send its own telemetry. The SDK and protocol use the Go
-standard library. Those two directories carry MIT licenses. The collector and dashboard are licensed AGPL-3.0-only. See [LICENSE](LICENSE) and the per-package
-license files.
+standard library. Those two directories carry MIT licenses, and
+`sdk-python/` does too. The collector and dashboard are licensed
+AGPL-3.0-only. See [LICENSE](LICENSE), each package's license file and
+[sdk-python/README.md](sdk-python/README.md).
 
 The release candidate uses a provisional proof difficulty. See
-[measurements and Pi 4 procedure](../docs/benchmark.md) and
-[implementation status](../docs/implementation-status.md).
+[local measurements](docs/benchmark.md),
+[implementation status](docs/implementation-status.md) and
+[limits and defaults](docs/limits.md). The Raspberry Pi 4 calibration is
+still outstanding.
+
+## Public listener
+
+The public listener answers `POST /v1/telemetry`, `POST /v1/feedback`,
+`GET /healthz` and, when an operator sets one, `GET /` as a redirect to the
+public root URL. It serves no dashboard, API or asset route.

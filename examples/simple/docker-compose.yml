@@ -24,7 +24,7 @@ services:
         if [ -z "$$entries" ]; then chmod 700 /data; chown "$$DATA_UID:$$DATA_GID" /data; fi;
       fi'
   quollcall:
-    image: ghcr.io/dellarb/quollcall:latest
+    image: ghcr.io/dellarb/quollcall:1.0.0-rc.1
     depends_on:
       init-data:
         condition: service_completed_successfully

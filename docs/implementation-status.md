@@ -53,6 +53,8 @@ Status: in progress.
   the deploy docs.
 - **No `latest` tag:** UAT uses `:uat`, and releases use their explicit
   version. This avoids a moving tag that could hide which build is running.
+  The README quick start therefore pins `1.0.0-rc.1` too; it previously named
+  `:latest`, which the workflow never publishes.
 - **Release assets:** `docker-compose.yml`, `env.example` and `SHA256SUMS`.
   GitHub strips the leading dot from `.env.example`, so the workflow stages
   it as `env.example`. The OCI archive is not attached yet, because the
@@ -65,8 +67,7 @@ Status: in progress.
   job gets `packages: write` and `contents: write`. No secrets beyond the
   built-in `GITHUB_TOKEN`.
 - **Go version:** CI and the release test job use Go `1.26.x`, matching the
-  Dockerfile. The Go-via-Docker skill still mentions 1.24, which is out of
-  date.
+  Dockerfile and the Go-via-Docker skill's `golang:1.26-bookworm` image.
 - **Deferred:** image signing (cosign) and SBOMs.
 
 ## Milestone: pinned CI actions
@@ -210,3 +211,87 @@ The measurements do not justify claiming the requested speedup. Keep the
 correctness-preserving parallel tests and virtual-time test, and revisit larger
 suite speedups only with a strategy that reduces measured build or container
 startup time. No test or assertion was removed or weakened.
+
+## Milestones after the inbox actions
+
+Each of these was committed on `main`; the copy that lived beside the checkout
+in `/home/ben/projects/QuollCall/docs` stopped at the feedback inbox work and
+is superseded by this file.
+
+- **Shared alert connectors:** reusable destinations live in
+  `alert_connectors` with a single system default. Each product chooses a
+  connector per event, or follows the system default. Migration `006` moves the
+  earlier per-product connector table into `product_alert_rules` and drops it.
+  A connector still in use cannot be deleted or lose the default (409).
+- **Telegram:** a fourth destination type. The bot token is the write-only
+  secret, the chat is a numeric ID or `@name`, and only `ok: true` counts as
+  accepted.
+- **Configurable public root redirect:** `System → Public Redirect` stores a
+  URL that the public listener answers `GET /` with a 307, or 404 when unset.
+- **Product list shortcuts:** each row links straight to Installations,
+  Metrics, Errors, Feedback and Settings from a fixed end-aligned group.
+- **Settings tabs:** product settings split into General, Alerts and Delete
+  product; System splits into Storage & Backups, Connectors, Product Defaults
+  and Public Redirect. POST routes and their redirects are unchanged.
+- **Feedback inbox actions:** opening new feedback marks it read. Bulk and row
+  actions follow the selected status (New: Mark read, Archive; Read: Mark
+  unread, Archive; Archived: Unarchive) and return to the same filtered inbox.
+  The status selector in the editor is gone; priority, tags and notes remain.
+  Rows keep a fixed two-slot action grid so buttons line up.
+- **Product deletion:** a typed-name confirmation deletes a product and all its
+  rows in one transaction. The confirmation matches the display name, as
+  requested, not the slug.
+- **Read-only tokens in the dashboard:** a Bearer token browses the same pages
+  as the operator, with a notice, no write forms and 403 `read_only_token` on
+  any write. A read/write token sees the writable dashboard, including token
+  management, so it is an operator credential.
+- **Automatic delivery logging:** the SDK and Python client record whether
+  automatic telemetry was accepted, never payloads or identities.
+- **Favicon:** an inline SVG yellow square with an ink outline and a black Q,
+  served from `/assets/favicon.svg`.
+
+## Test baseline
+
+`scripts/test` on clean `main` at `8d9861c`, 2026-12-05: 40 passed, 0 failed,
+0 errors, 3 skipped (the opt-in `TestLocalLoad`, `TestProofCalibration` and
+`TestPythonSDKInterop`), 0 crashes. Run
+`run-20261205-170208-502944128-YTz57v` took 3.222 s with 6 workers in the
+pinned `golang:1.26-bookworm` image, Go 1.26.11, Docker 29.10.1, Linux
+6.12.118, 6 CPUs and 20,479,904 KiB RAM. The tree has 43 test functions; the
+earlier entries in this file count 30 and 32, which predates the tests added
+since. The race-enabled run (`QC_RACE=1`) passed the same 40 with 3 skips in
+16.738 s.
+
+## Documentation reconciliation
+
+Each documentation statement was checked against the code and tests. The
+limits previously scattered across the docs are now collected in
+[limits](limits.md). The fixes that changed meaning rather than wording:
+
+- The README quick start named `:latest`, which the release workflow never
+  publishes; it now pins `1.0.0-rc.1`, matching the deploy docs.
+- The Go SDK guide described the collector origin as if it were optional and
+  its example omitted it. `Config.ServerURL` is required; the example and text
+  now say so, and the Go error values are listed.
+- `docs/protocol.md` now describes the public listener's `GET /` and
+  `GET /healthz`, the 1,024-version catalogue cap, and that a registered
+  identity's difficulty is recorded rather than enforced on later reports.
+- `docs/admin-api.md` now lists the dashboard routes the UI relies on (CSV
+  export, bulk feedback, metric allowlist, destinations, delete), the
+  `resource_limit` and read-only refusal ordering, and that a read/write token
+  can reach token management through the dashboard.
+- `docs/privacy.md` states the 10,000-rows-per-minute dedup cleanup, the
+  90-day delivery records, feedback left behind by an expired identity, and
+  `secure_delete`.
+- `deploy/README.md` now gives the password and hash bounds, the healthcheck
+  address caveat, the server-wide registration budget, trusted-proxy bounds,
+  Telegram and the retry matrix, backup verification and naming, WAL and
+  capacity targets, and the newer-schema refusal.
+- `docs/sdk.md` no longer implies a Python figure was benchmarked in CI.
+- The README links no longer escape the repository: `docs/benchmark.md` now
+  exists inside it.
+
+No test, assertion or bound was changed to fit a document. Two behaviours were
+left as they are and documented instead of changed: a read/write token can
+manage tokens through the dashboard, and a product's registration budget is
+shared server-wide.

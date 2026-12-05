@@ -1,10 +1,11 @@
 # Private administration API
 
 Use the private listener with `Authorization: Bearer <token>`. Create or
-revoke tokens after signing in to the operator dashboard. A token is displayed
-once, hashed in SQLite, and either read-only or read/write. Revocation and
-expiry take effect on the next request. The API has no token management or credential
-routes. The public listener has no administration routes.
+revoke tokens after signing in to the operator dashboard. A token is `qc_`
+followed by 43 characters, shown once, hashed in SQLite, and either read-only
+or read/write. Revocation and expiry take effect on the next request. The API
+has no token management or credential routes. The public listener has no
+administration routes.
 
 All paths below are relative to `/api/v1/admin`. Product routes use
 `/products/{slug}` as their base.
@@ -48,7 +49,7 @@ Product setting keys are `telemetry`, `feedback`, `proof`,
 override inherits the global setting. Proof is 0–26 bits. Rates are 1–60/hour.
 Retention is 1–730 days and inactivity is 1–365 days.
 
-Installation edits accept `{"blocked":true,"excluded":true,"name":"...","note":"..." }`; `name` is free text up to 100 characters.
+Installation edits accept `{"blocked":true,"excluded":true,"name":"...","note":"..."}`,
 with any field omitted to leave it as-is. Feedback edits similarly accept
 `status` (new/read/archived), `priority` (low/normal/high), `tags` (up to 16
 labels), and `notes`. Installation deletion preserves feedback. A blocked
@@ -59,15 +60,38 @@ Metric settings accept `kind` (number/boolean/category), `display_name`,
 (line/bar/distribution), `aggregation` (empty/latest/sum/average/counter_delta/percentage),
 `persistent_counter`, and `categories`. The metric path sets its stable name.
 Existing kinds are immutable. Only approved categorical definitions can be
-created before discovery.
+created before discovery. At most eight metrics per product can be headline.
 
 Errors include `{"code":"invalid_request"}` (400), `invalid_token` (401),
 `read_only_token` (403), `not_found` (404), `resource_limit` (409),
 `narrow_date_range` (422) and `unavailable` (503). An unmatched URL or method
-may return the standard HTTP 404 or 405 response.
+may return the standard HTTP 404 or 405 response. A write with a read-only
+token is refused before parsing, so it never reports a validation error.
+
+The dashboard uses the same routes under `/products/{slug}` as HTML and
+answers errors as plain text with the code's words (`read only token`). These
+are the operator UI, not a supported API:
+
+| Purpose | Route |
+|---|---|
+| CSV export | `GET /products/{slug}/export/{installations,feedback,metrics}`, honouring the list filters; cells beginning with `=`, `+`, `@`, `-`, tab or line break are prefixed with `'` |
+| Bulk feedback action | `POST /products/{slug}/feedback` with `op` (read, unread, archive, unarchive), repeated `id`, and optional `next` |
+| Single feedback action | `POST /products/{slug}/feedback/{id}` with `op` and an optional same-product `back` inbox URL |
+| Allow a text metric | `POST /products/{slug}/metrics/_allowlist` with `name` and `categories` |
+| Product-only alert destination | `POST /products/{slug}/destinations[/{id}]` |
+| Product alert rules | `POST /products/{slug}/connector` |
+| Delete a product | `POST /products/{slug}/delete`, confirmed by typing the display name |
+
+Every form carries the session CSRF token, and every product destination
+is one of at most eight per product. Dashboard and API requests share a
+10-second timeout and a 32 KiB form body limit. Static assets under
+`/assets/` are served without authentication. See [limits](limits.md) for
+counts, formats and token expiry.
 
 A read-only token can also browse the operator dashboard by sending its
 `Authorization: Bearer` header. The same token limits apply: the pages render
 with a read-only notice, write controls are omitted, and any write request
 answers 403 `read_only_token` rather than a generic failure. A browser without
-a sign-in session still gets the sign-in page.
+a sign-in session still gets the sign-in page. A read/write token sees the
+writable dashboard, including its API token page, so treat one as an operator
+credential. Sessions and sign-in throttling are described in [limits](limits.md).

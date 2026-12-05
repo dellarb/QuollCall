@@ -3,7 +3,8 @@
 Consent-aware telemetry and feedback client for [QuollCall](../README.md), speaking wire protocol v1. It matches
 the Go SDK in `../sdk`: same protocol, same on-disk identity, same consent and scheduling rules.
 MIT licensed. Python 3.10+, one runtime dependency (`cryptography`, for Ed25519). Synchronous; no asyncio, no
-subprocess, no import-time side effects.
+subprocess, no import-time side effects. Every bound and timing is in
+[limits](../docs/limits.md).
 
 ```python
 from quollcall import Client, Config, Feedback
@@ -66,8 +67,10 @@ preview = client.preview_telemetry(level=2, policy_version=1, metrics={"reposito
   mode 0600, plus `proof.json` and `schedule.json`), so an app can switch SDK languages without a new identity.
   It is created lazily with an atomic hard link, never regenerated after corruption (raises `IdentityError`), and
   never derived from the machine. Hard links must be supported by the filesystem.
-- **Proof of work** is pure Python: about 0.7 M hashes/s measured on x86-64, so the default difficulty 22 takes
-  about 6 s once per installation (the nonce is saved). Bounded by `proof_timeout` (45 s) and `max_proof_hashes`.
+- **Proof of work** is pure Python: about 0.7 M hashes/s measured once on x86-64, so the default difficulty 22
+takes
+  about 6 s once per installation (the nonce is saved). That figure is a local measurement, not a CI
+  benchmark. Bounded by `proof_timeout` (45 s) and `max_proof_hashes`.
   It holds the GIL in short slices on the worker thread (or the thread calling `send_feedback`).
   Set `Config(difficulty=...)` lower only if your collector allows it.
 - **Transport:** `http.client` only, TLS verified with the system store (Alpine needs `ca-certificates`), no

@@ -43,11 +43,20 @@ defaults. An unblocked inactive identity expires after the configured
 identity retention period once it has no retained snapshots. A blocked
 identity stays until unblocked or explicitly deleted, within the product's
 identity cap. Deleting an installation removes its snapshots and preserves
-feedback. Feedback deletion is a separate private action. Accepted request
-digests, IDs, fingerprints, and receipt times remain for up to 24 hours plus
-the periodic maintenance cycle for retry/rate protection. Capacity pruning
-removes oldest telemetry snapshots only. Backups expire on a separate schedule
-and can temporarily include data deleted from the live database.
+feedback. Expiring an inactive identity likewise keeps its feedback, which
+then no longer links to an installation page. Feedback deletion is a separate
+private action. Accepted request digests, IDs, fingerprints, and receipt times
+remain for up to 24 hours and are then removed by the periodic maintenance
+pass, at 10,000 rows per minute, so a backlog can outlast that window.
+Admission timestamps are kept for an hour. Capacity pruning removes oldest
+telemetry snapshots only. Alert delivery records are kept for 90 days.
+Backups expire on a separate schedule and can temporarily include data
+deleted from the live database.
+
+SQLite runs with `secure_delete`, so deleted pages are overwritten rather
+than left in the database file. That does not extend to files the operator
+has copied, to the write-ahead log before a checkpoint, or to backups made
+before the deletion.
 
 Protect database files, snapshots, app identity directories, and any
 destination credentials through normal file permissions and trusted hosts.

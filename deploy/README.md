@@ -29,13 +29,14 @@ Compose uses a short-lived Alpine container to set up a new, empty root-owned
 directories are not changed; ensure they are writable by the configured UID/GID.
 The first startup also pulls the Alpine image.
 
-Set `QUOLLCALL_ADMIN_PASSWORD` in `.env` to a unique password of 12 or more
-characters, between single quotes. The server hashes it with Argon2id at
+Set `QUOLLCALL_ADMIN_PASSWORD` in `.env` to a unique password of 12 to 1,024
+bytes, between single quotes. The server hashes it with Argon2id at
 startup and keeps only the hash in memory. `.env` then holds the plain
 password, so keep it private (mode 600). If you prefer not to store the
 password, set `QUOLLCALL_ADMIN_HASH` to the output of
 `docker run --rm -it ghcr.io/dellarb/quollcall:1.0.0-rc.1 hash-password`
-instead. Set exactly one of the two.
+instead. A supplied hash must use Argon2id with memory 32,768–131,072 KiB,
+1–6 iterations and 1–4 lanes. Set exactly one of the two.
 
 Set `QUOLLCALL_ADMIN_USER` to the operator's username. Optionally set
 `QUOLLCALL_ADMIN_ORIGIN` to the exact browser-facing dashboard origin, without
@@ -53,16 +54,24 @@ curl --fail http://127.0.0.1:8080/healthz
 docker compose exec -T quollcall /quollcall healthcheck
 ```
 
+The bundled healthcheck reads `QUOLLCALL_PUBLIC_ADDR` (default `:8080`), maps
+a wildcard host to loopback and asks for `/healthz` with a 2-second timeout.
+If you change the public listener port, change `QUOLLCALL_PUBLIC_ADDR` with it,
+not only the Compose mapping. The image repeats the same check every 15
+seconds after a 5-second start period.
+
 Sign in to the private admin interface and create your first product. Use
-**Sign out** in the header to end the current browser session. Sessions expire
-after eight hours and are cleared on service restart. Restart the service to
-apply a username or password change.
+**Sign out** in the header to end the current browser session. Sessions live in
+memory, expire eight hours after sign-in, are capped at 256 active sessions and
+are cleared on service restart; a new sign-in beyond the cap answers 503.
+Restart the service to apply a username or password change.
 [Open the loopback dashboard](http://127.0.0.1:8081/)
 
 ## Public and private routing
 
 Point the public HTTPS host or Cloudflare Tunnel to **port 8080 only**.
-Route exact v1 ingestion endpoints and the minimal health check. Bypass
+Route exact v1 ingestion endpoints and the minimal health check, and route `/`
+if you use the public root redirect. Bypass
 caches, deny unrelated routes, restrict request bodies at the edge (16 KiB
 telemetry, 32 KiB feedback), and apply request/network rate controls. Minimize
 IP logging at the edge. Cloudflare and reverse proxies remain separate
@@ -81,7 +90,9 @@ this means one shared IP bucket. To use the proxy-provided client IP instead,
 configure its exact trusted CIDR in `QUOLLCALL_TRUSTED_PROXIES` and ensure the
 proxy sanitizes or correctly appends `X-Forwarded-For`, with direct access to
 the backend restricted. The collector walks the chain from the nearest trusted
-proxy to the first untrusted address and keeps IPs only in memory.
+proxy to the first untrusted address and keeps IPs only in memory. Up to 16
+ranges are accepted and none may be `/0`; a chain longer than 1,024 bytes or
+16 hops is ignored, falling back to the peer address.
 If edge controls can enforce the desired client limits, prefer minimizing
 forwarded addresses and tune the proxy's shared bucket consciously.
 
@@ -96,7 +107,10 @@ limits, retention, proof difficulty, metrics, feedback types, alerts, API
 tokens and backup scheduling live in SQLite and are managed in the dashboard.
 
 `QUOLLCALL_MAX_CONCURRENT` and `QUOLLCALL_MAX_REGISTRATIONS_PER_HOUR` can
-tighten the hard caps of 32 and 500. There is no server-wide request rate.
+lower the hard caps of 32 and 500; a higher value is a startup error. The
+registration budget is server-wide rather than per product: 500 new
+installations across all products and all clients per rolling hour. There is
+no server-wide request rate.
 Each client (one IPv4 address or one IPv6 /64) may send
 `QUOLLCALL_MAX_REQUESTS_PER_MINUTE` requests per rolling minute, default 5,
 maximum 600. Behind a proxy, set `QUOLLCALL_TRUSTED_PROXIES` as described
@@ -112,8 +126,10 @@ choose a named connector or **Use system default**. Products using the default
 follow changes to that selection. Each product sets its own events and feedback
 fields. The shared connector sends alongside any product-specific destinations.
 Existing products start with no shared connector. Before deleting a connector,
-change any products that select it by name and move the system default if any
-products follow it.
+reassign the products that choose it, and move the system default if any
+products follow it; a connector still in use is refused with a conflict. A
+product has at most eight of its own destinations; connectors are unique by
+name.
 
 The URL and credential are write-only in the form. The URL must be HTTP(S),
 with HTTPS recommended when sending private data outside a trusted network.
@@ -133,6 +149,14 @@ does not follow redirects.
   Owner-scoped API key, inbox ID, recipient, and optional allowed sender.
   QuollCall uses Mammoth's idempotency header. Accepted means the service
   accepted or queued the message. It does not indicate provider delivery.
+- **Telegram** posts to `https://api.telegram.org/bot<token>/sendMessage` with
+  the chat ID, treating only a JSON response with `ok: true` as accepted. The
+  message is trimmed to Telegram's 4,096-character limit, keeping the link.
+
+Webhook and Mammoth Mail rejections that may be transient (409, 429 and 5xx)
+are retried; ntfy and Telegram transport failures are reported as unknown
+rather than retried, because neither can deduplicate an ambiguous POST.
+Responses are read under a small cap and a 5-second timeout.
 
 New feedback is selected for a new destination. Other events are opt-in.
 By default feedback alerts send the subject, category, product and private
@@ -140,28 +164,41 @@ link. Full message, reply address, and metadata each have a separate opt-in.
 Up to two workers send alerts, with a bounded queue and up to three HTTP
 attempts per destination. A full queue or service interruption can drop an
 alert while retaining the feedback. Delivery states appear in the dashboard.
+The dropped-alert count is in memory and resets when the service restarts.
+Delivery records are pruned after 90 days.
 
 ## Upgrade, move and restore
 
-Backups are SQLite-consistent snapshots created using `VACUUM INTO`.
-The default interval is 24 hours and the default retention is 14 snapshots
+Backups are SQLite-consistent snapshots created using `VACUUM INTO` into a
+temporary file. Each one is checked with `PRAGMA quick_check`, set to mode
+0600 and renamed to `quollcall-<UTC timestamp>-<8 random hex>.sqlite` in the
+backup directory. An interrupted run leaves a `.quollcall-*.sqlite.tmp` file
+that is cleaned up after 24 hours. **Back up now** coalesces while a backup is
+already running. The default interval is 24 hours and the default retention is
+14 snapshots
 in `/data/backups`, separate from raw data retention. The dashboard shows the
 successful and failed backup timestamps and supports an immediate backup.
-Database and backup directories can contain credentials and feedback.
+A failed backup is retried at most hourly. Database and backup directories can
+contain credentials and feedback.
 Keep access restricted. External offsite backup and disaster recovery are
 operator responsibilities.
 
 Leave disk headroom for the SQLite database and freelist, WAL, temporary
 snapshot and retained backups. The default logical database limit is
-5,000,000,000 bytes. Capacity recovery prunes oldest telemetry snapshots in
+5,000,000,000 bytes. Writes are refused with 503 once the write-ahead log
+exceeds `min(256 MiB, max(16 MiB, limit/8))` or once used pages cannot be
+brought under `limit − min(256 KiB, limit/8)` by pruning in bounded batches.
+Capacity recovery prunes oldest telemetry snapshots in
 bounded batches while preserving feedback. SQLite can reuse free pages without
-shrinking the file. An oversized WAL or an inability to reclaim space can
-temporarily return 503. Storage status is shown on the dashboard. Budget for
+shrinking the file, so the file on disk stays large after pruning. An
+oversized WAL is checkpointed during maintenance, and one that is still too
+large keeps returning 503. Storage status is shown on the dashboard. Budget for
 at least one additional full snapshot during rotation, plus WAL headroom.
 
 **Upgrade.** Take and verify a snapshot. Load the new image, change the
 pinned image tag in Compose, and recreate the container. Migrations apply
-at startup. A downgrade can require restoring the pre-upgrade snapshot.
+at startup; a binary refuses to open a database written by a newer schema. A
+downgrade can require restoring the pre-upgrade snapshot.
 
 **Move.** Stop with `docker compose stop`. Copy the entire deployment directory
 including `.env`, `data`, SQLite side files, and ownership to the new host.
