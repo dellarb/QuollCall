@@ -268,7 +268,8 @@ Proof Grey fills are the only tonal layer.
 ### Navigation
 - **Shell:** a yellow band with the wordmark (800, narrow, 1.3rem). The current main-nav item is an ink pill with yellow text.
 - **Product tabs:** capitalized words with a 3px underline. The current tab gets an ink underline and bold weight, overlapping the band's closing rule.
-- **Segments (feedback status):** a joined bar where the current segment is solid ink.
+- **Segments (feedback status):** a joined bar where the current segment is solid ink. The inbox shows archived feedback alongside the rest, marked with a dashed Archived stamp and greyed text.
+- **Feedback actions:** bulk actions sit in the toolbar beside the segments and follow the selected status. All offers Mark read and Archive, New offers Mark read, Read offers Mark unread and Archive, and Archived offers Unarchive. Each row's action column follows its own status the same way, and every action returns to the same filtered inbox.
 - **Filters:** a disclosure with a CSS chevron. It is solid ink when a filter is active and opens into a Proof Grey panel.
 
 ### Needs-You Board

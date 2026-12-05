@@ -163,9 +163,10 @@ td.end { text-align: right; }
 td.end form { display: inline; }
 tr.cancelled td { color: var(--ink-3); }
 tr.cancelled td:first-child, tr.cancelled td:first-child a { text-decoration: line-through; text-decoration-thickness: 1px; color: var(--ink-3); }
-.feedback-selection { margin-bottom: .85rem; }
+.feedback-selection { margin-bottom: 0; }
 .inbox td { vertical-align: middle; }
 .inbox .feedback-checkbox { width: 1%; text-align: center; }
+.inbox .feedback-checkbox .select-all { display: block; margin: 0 auto; }
 .inbox .subject { overflow-wrap: anywhere; }
 .inbox tr:has(:checked) { background: var(--blue-soft); }
 .inbox tr.new .subject a { font-weight: 700; }

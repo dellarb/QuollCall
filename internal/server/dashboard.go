@@ -71,6 +71,9 @@ type dashboardView struct {
 	HeadlineEnvs                               []string
 	Section                                    string
 	SystemSection, SettingsSection             string
+	// FeedbackSelect is the status the inbox is filtered to, empty for all. It
+	// drives which bulk actions the toolbar offers.
+	FeedbackSelect string
 }
 
 // productSummary is one row of the products table.
@@ -438,6 +441,7 @@ func (a *Admin) productPage(w http.ResponseWriter, r *http.Request, p Product) e
 		if err != nil {
 			return err
 		}
+		view.FeedbackSelect = f.Status
 		view.Feedback, err = a.store.feedback(ctx, p.Slug, f, page)
 		if err != nil {
 			return err
@@ -513,12 +517,28 @@ func (a *Admin) feedbackPage(w http.ResponseWriter, r *http.Request, p Product) 
 	return a.html(w, r, dashboardView{Page: "message", Title: "Feedback", Product: p, Message: f, Deliveries: deliveries})
 }
 
-var feedbackActionStatus = map[string]string{"unread": "new", "archive": "archived", "unarchive": "read"}
+var feedbackActionStatus = map[string]string{"read": "read", "unread": "new", "archive": "archived", "unarchive": "read"}
+
+// isInboxPath reports whether target is the inbox of product (optionally with a
+// query), so a form cannot bounce the operator to another page after an action.
+func isInboxPath(target, product string) bool {
+	u, err := url.Parse(target)
+	if err != nil || u.Host != "" || u.Fragment != "" {
+		return false
+	}
+	return u.Path == "/products/"+product+"/feedback"
+}
+
+// feedbackSelectOps are the statuses a row can be in for a bulk action to
+// apply, keyed by the op. "read" only touches unread feedback, so bulk
+// archiving from the mixed list leaves archived rows alone.
+var feedbackSelectOps = map[string]string{"read": "new", "unread": "read", "archive": "new", "unarchive": "archived"}
 
 func (a *Admin) feedbackInboxUpdate(w http.ResponseWriter, r *http.Request, p Product) error {
-	status := feedbackActionStatus[r.PostForm.Get("op")]
+	op, next := r.PostForm.Get("op"), r.PostForm.Get("next")
+	status, from := feedbackActionStatus[op], feedbackSelectOps[op]
 	selected := r.PostForm["id"]
-	if status == "" || len(selected) > maxPageLimit {
+	if status == "" || len(selected) > maxPageLimit || (next != "" && from != next) {
 		return errInvalid
 	}
 	ids := make([]int64, 0, len(selected))
@@ -530,7 +550,7 @@ func (a *Admin) feedbackInboxUpdate(w http.ResponseWriter, r *http.Request, p Pr
 		ids = append(ids, id)
 	}
 	if len(ids) > 0 {
-		if err := a.store.setFeedbackStatus(r.Context(), p.Slug, status, ids); err != nil {
+		if err := a.store.setFeedbackStatus(r.Context(), p.Slug, status, from, ids); err != nil {
 			return err
 		}
 	}
@@ -544,12 +564,17 @@ func (a *Admin) feedbackUpdate(w http.ResponseWriter, r *http.Request, p Product
 		return err
 	}
 	ctx := r.Context()
+	// Row actions keep the inbox where the operator left it, e.g. on ?status=read.
+	back := "/products/" + p.Slug + "/feedback"
+	if to := r.PostForm.Get("back"); isInboxPath(to, p.Slug) {
+		back = to
+	}
 	switch r.PostForm.Get("op") {
 	case "delete":
 		if err := a.store.deleteFeedback(ctx, p.Slug, id); err != nil {
 			return err
 		}
-		http.Redirect(w, r, "/products/"+p.Slug+"/feedback", 303)
+		http.Redirect(w, r, back, 303)
 		return nil
 	case "save":
 		edit := FeedbackEdit{Priority: ptr(r.PostForm.Get("priority")),
@@ -562,7 +587,7 @@ func (a *Admin) feedbackUpdate(w http.ResponseWriter, r *http.Request, p Product
 		if err := a.store.editFeedback(ctx, p.Slug, id, FeedbackEdit{Status: &status}); err != nil {
 			return err
 		}
-		http.Redirect(w, r, "/products/"+p.Slug+"/feedback", 303)
+		http.Redirect(w, r, back, 303)
 		return nil
 	default:
 		return errInvalid

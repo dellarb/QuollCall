@@ -175,13 +175,14 @@ func TestFeedbackInboxActions(t *testing.T) {
 	}
 	check("new", 1)
 	page := call(a, browser.request("GET", path, nil))
-	if page.Code != 200 || !strings.Contains(page.Body.String(), "Mark unread") || !strings.Contains(page.Body.String(), ">Archive</button>") || strings.Contains(page.Body.String(), `name="status"`) {
+	// The message page keeps its own actions whatever the row's status.
+	if page.Code != 200 || !strings.Contains(page.Body.String(), ">Mark unread</button>") || !strings.Contains(page.Body.String(), ">Archive</button>") || strings.Contains(page.Body.String(), `name="status"`) {
 		t.Fatalf("feedback page: %d %s", page.Code, page.Body)
 	}
 	check("read", 0)
 	post("unread")
 	check("new", 1)
-	status(t, a, browser.request("GET", path, nil), 200, "Mark unread")
+	status(t, a, browser.request("GET", path, nil), 200, ">Mark unread</button>")
 	check("read", 0)
 	post("archive")
 	check("archived", 0)
@@ -205,6 +206,21 @@ func TestFeedbackInboxSelection(t *testing.T) {
 
 	path := "/products/demo/feedback?limit=10&status=new&type=bug"
 	status(t, a, browser.request("GET", path, nil), 200, `form="feedback-selection" name="id" value="1" aria-label="Select Feedback #1"`)
+	// The bulk bar sits in the toolbar and offers what the selected status
+	// allows: marking read for unread feedback, with the archive segment
+	// offering only Unarchive.
+	bulk := `id="feedback-selection"`
+	inbox := call(a, browser.request("GET", path, nil))
+	if !strings.Contains(inbox.Body.String(), `feedback?status=new" aria-current="page">new</a>`) ||
+		!strings.Contains(inbox.Body.String(), `<a href="/products/demo/feedback?status=read" >read</a>`) ||
+		!strings.Contains(inbox.Body.String(), `value="read">Mark read</button>`) {
+		t.Fatalf("unread segment bar: %s", inbox.Body)
+	}
+	// Nothing is archived yet, so the archive segment has no bulk bar yet.
+	empty := call(a, browser.request("GET", "/products/demo/feedback?status=archived", nil))
+	if strings.Contains(empty.Body.String(), bulk) {
+		t.Fatalf("empty archive segment still offers bulk actions: %s", empty.Body)
+	}
 	form := url.Values{"op": {"archive"}, "id": {"1", "2", "4"}}
 	status(t, a, browser.request("POST", path, form), 403, "invalid csrf")
 	form.Set("_csrf", browser.csrf)
@@ -237,11 +253,42 @@ func TestFeedbackInboxSelection(t *testing.T) {
 	form.Del("id")
 	post()
 	check("demo", 3, "new")
-	form.Set("op", "unread")
+
+	// Marking read only touches unread feedback, so archiving from the mixed
+	// list never undoes an archive.
+	form.Set("op", "read")
 	form.Set("id", "1")
+	post()
+	check("demo", 1, "archived")
+	form.Set("op", "unarchive")
+	post()
+	check("demo", 1, "read")
+	form.Set("op", "unread")
+	post()
+	check("demo", 1, "new")
+
+	// A bulk action can only be scoped to the state it starts from.
+	form.Set("op", "archive")
+	form.Set("next", "archived")
+	status(t, a, browser.request("POST", path, form), 400, "")
+	form.Del("next")
+	form.Set("op", "unread")
 	post()
 	check("demo", 1, "new")
 	check("demo", 2, "archived")
+
+	// The archive segment offers Unarchive and nothing that would re-archive.
+	archived := call(a, browser.request("GET", "/products/demo/feedback?status=archived", nil))
+	if !strings.Contains(archived.Body.String(), bulk) || !strings.Contains(archived.Body.String(), `value="unarchive">Unarchive</button>`) ||
+		strings.Contains(archived.Body.String(), `value="archive">Archive</button>`) || strings.Contains(archived.Body.String(), `value="read">Mark read</button>`) ||
+		strings.Contains(archived.Body.String(), `value="unread"`) {
+		t.Fatalf("archived segment bar: %s", archived.Body)
+	}
+	// Row actions keep the inbox on the same filter.
+	read := call(a, browser.request("GET", "/products/demo/feedback?status=new", nil))
+	if !strings.Contains(read.Body.String(), `name="back" value="/products/demo/feedback?status=new"`) {
+		t.Fatalf("row action lost the inbox filter: %s", read.Body)
+	}
 }
 
 func TestAdminOriginFallback(t *testing.T) {

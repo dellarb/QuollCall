@@ -377,8 +377,8 @@
 {{if .ReadOnly}}{{template "readOnly" .}}{{end}}
 <div class="toolbar">
 <nav class="segments" aria-label="Status">
-<a href="{{.Base}}/feedback" {{if not (.Query.Get "status")}}aria-current="page"{{end}}>All</a>
-{{range options "new" "read" "archived"}}<a href="{{$.Base}}/feedback?status={{.}}" {{if eq . ($.Query.Get "status")}}aria-current="page"{{end}}>{{.}}</a>{{end}}
+<a href="{{.Base}}/feedback" {{if not .FeedbackSelect}}aria-current="page"{{end}}>All</a>
+{{range options "new" "read" "archived"}}<a href="{{$.Base}}/feedback?status={{.}}" {{if eq . $.FeedbackSelect}}aria-current="page"{{end}}>{{.}}</a>{{end}}
 </nav>
 <details class="filter" {{if or (.Query.Get "type") (.Query.Get "priority")}}data-active{{end}}>
 <summary>{{or (.Query.Get "type") "Any type"}} · {{or (.Query.Get "priority") "any priority"}}</summary>
@@ -389,26 +389,33 @@
 <label>Priority <select name="priority"><option value="">Any</option>{{range options "low" "normal" "high"}}<option {{if eq . ($.Query.Get "priority")}}selected{{end}}>{{.}}</option>{{end}}</select></label>
 <button class="quiet">Apply</button><a href="?">Reset</a>
 </form></details>
+{{if and .Feedback (not .ReadOnly)}}<form method="post" id="feedback-selection" class="actions feedback-selection" aria-label="Bulk feedback actions">
+{{template "csrf" .}}<span class="muted">With selected</span>
+{{template "feedbackActions" .FeedbackSelect}}
+<input type="hidden" name="next" value="{{.FeedbackSelect}}">
+</form>{{end}}
 <a class="export" href="{{.Base}}/export/feedback?{{.Query.Encode}}">Export CSV</a>
 </div>
 {{if .Query.Get "fingerprint"}}<p class="muted">From installation <a href="{{.Base}}/installations/{{.Query.Get "fingerprint"}}"><code>{{short (.Query.Get "fingerprint")}}</code></a> · <a href="{{.Base}}/feedback">Show all</a></p>{{end}}
 {{if .Feedback}}
-{{if not .ReadOnly}}<form method="post" id="feedback-selection" class="actions feedback-selection" aria-label="Bulk feedback actions">
-{{template "csrf" .}}<span class="muted">With selected</span>
-<button class="quiet small" name="op" value="unread">Mark unread</button>
-<button class="quiet small" name="op" value="archive">Archive</button>
-</form>{{end}}
 <div class="scroll"><table class="inbox">
-<thead><tr>{{if not .ReadOnly}}<th scope="col">Select</th>{{end}}<th scope="col">Subject</th><th scope="col">Type</th><th scope="col">Priority</th><th scope="col">Received</th>{{if not .ReadOnly}}<th scope="col" class="num">Actions</th>{{end}}</tr></thead>
+<thead><tr>{{if not .ReadOnly}}<th scope="col" class="feedback-checkbox"><input type="checkbox" class="select-all" form="feedback-selection" aria-label="Select all feedback on this page"><span class="vh">Select</span></th>{{end}}<th scope="col">Subject</th><th scope="col">Type</th><th scope="col">Priority</th><th scope="col">Received</th>{{if not .ReadOnly}}<th scope="col" class="num">Actions</th>{{end}}</tr></thead>
 <tbody>{{range .Feedback}}<tr class="{{.Status}}">
 {{if not $.ReadOnly}}<td class="feedback-checkbox"><input type="checkbox" form="feedback-selection" name="id" value="{{.ID}}" aria-label="Select {{template "feedbackSubject" .}}"></td>{{end}}
 <td class="subject"><a href="{{$.Base}}/feedback/{{.ID}}">{{template "feedbackSubject" .}}</a>{{if eq .Status "new"}} <span class="stamp due">New</span>{{else if eq .Status "archived"}} <span class="stamp off">Archived</span>{{end}}</td>
 <td>{{.Type}}</td><td>{{if eq .Priority "high"}}<span class="stamp">High</span>{{else}}{{.Priority}}{{end}}</td><td class="nowrap">{{stamp .Received}}</td>
-{{if not $.ReadOnly}}<td class="end nowrap"><form method="post" aria-label="Actions for {{template "feedbackSubject" .}}">{{template "csrf" $}}<input type="hidden" name="id" value="{{.ID}}">
-<button class="quiet small" name="op" value="unread">Mark unread</button>
-{{if eq .Status "archived"}}<button class="quiet small" name="op" value="unarchive">Unarchive</button>{{else}}<button class="quiet small" name="op" value="archive">Archive</button>{{end}}
-</form></td>{{end}}</tr>{{end}}</tbody></table></div>
+{{if not $.ReadOnly}}<td class="end nowrap"><form method="post" aria-label="Actions for {{template "feedbackSubject" .}}">{{template "csrf" $}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" value="{{$.Base}}/feedback?{{$.Query.Encode}}">
+{{template "feedbackActions" .Status}}</form></td>{{end}}</tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">No feedback here.</p>{{end}}{{template "pageLinks" .}}{{end}}
+
+{{/* The buttons that make sense for the selected status: archiving from the
+mixed list leaves archived rows alone, and unarchiving needs archived rows.
+The bulk bar passes one status; a row passes its own. */}}
+{{define "feedbackActions"}}
+{{if eq . "archived"}}<button class="quiet small" name="op" value="unarchive">Unarchive</button>
+{{else if eq . "new"}}<button class="quiet small" name="op" value="read">Mark read</button><button class="quiet small" name="op" value="archive">Archive</button>
+{{else if eq . "read"}}<button class="quiet small" name="op" value="unread">Mark unread</button><button class="quiet small" name="op" value="archive">Archive</button>
+{{else}}<button class="quiet small" name="op" value="read">Mark read</button><button class="quiet small" name="op" value="archive">Archive</button>{{end}}{{end}}
 
 {{define "feedbackSubject"}}{{if .Subject}}{{.Subject}}{{else}}Feedback #{{.ID}}{{end}}{{end}}
 

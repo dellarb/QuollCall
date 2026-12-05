@@ -274,14 +274,20 @@ func (s *Store) editFeedback(ctx context.Context, product string, id int64, edit
 	return changed(result, err, sql.ErrNoRows)
 }
 
-func (s *Store) setFeedbackStatus(ctx context.Context, product, status string, ids []int64) error {
-	args := make([]any, 0, 2+len(ids))
-	args = append(args, status, product)
+// setFeedbackStatus moves the given feedback to status, but only from the given
+// state, so a bulk action never undoes a status it did not mean to touch. An
+// empty from applies to every selected row.
+func (s *Store) setFeedbackStatus(ctx context.Context, product, status, from string, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	args := make([]any, 0, 4+len(ids))
+	args = append(args, status, product, from, from)
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	placeholders := strings.Repeat("?,", len(ids)-1) + "?"
-	_, err := s.db.ExecContext(ctx, "UPDATE feedback SET status=? WHERE product=? AND id IN ("+placeholders+")", args...)
+	placeholders := strings.Repeat("?, ", len(ids)-1) + "?"
+	_, err := s.db.ExecContext(ctx, "UPDATE feedback SET status=? WHERE product=? AND (?='' OR status=?) AND id IN ("+placeholders+")", args...)
 	return err
 }
 
