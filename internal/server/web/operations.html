@@ -7,6 +7,7 @@
 <a href="/system/defaults" {{if eq .SystemSection "defaults"}}aria-current="page"{{end}}>Product Defaults</a>
 <a href="/system/redirect" {{if eq .SystemSection "redirect"}}aria-current="page"{{end}}>Public Redirect</a>
 </nav>
+{{if .ReadOnly}}{{template "readOnly" .}}{{end}}
 {{if eq .SystemSection ""}}{{template "systemStorage" .}}
 {{else if eq .SystemSection "connectors"}}{{template "systemConnectors" .}}
 {{else if eq .SystemSection "defaults"}}{{template "systemDefaults" .}}
@@ -37,11 +38,12 @@
 <div><dt>Last failure</dt><dd {{if gt .Ops.BackupFailure .Ops.BackupSuccess}}class="bad"{{end}}>{{stamp .Ops.BackupFailure}}</dd></div>
 </dl>
 <div class="inline">
-<form method="post" action="/backups/settings" class="inline">{{template "csrf" .}}
+{{if not .ReadOnly}}<form method="post" action="/backups/settings" class="inline">{{template "csrf" .}}
 <label>Every <span class="unit-input"><input type="number" name="interval" min="1" max="720" value="{{.Ops.Backup.IntervalHours}}" required><span class="unit">hours</span></span></label>
 <label>Keep <span class="unit-input"><input type="number" name="keep" min="1" max="90" value="{{.Ops.Backup.Keep}}" required><span class="unit">copies</span></span></label>
 <button class="quiet">Save schedule</button></form>
 <form method="post" action="/backups/run">{{template "csrf" .}}<button>Back up now</button></form>
+{{else}}<p class="muted">Backups run every {{.Ops.Backup.IntervalHours}} hours and keep {{.Ops.Backup.Keep}} copies.</p>{{end}}
 </div>
 </section>
 {{end}}
@@ -53,7 +55,7 @@
 <h2 id="connectors-h">Connectors</h2>
 <p class="hint">Shared destinations for product alerts.</p>
 </div>
-<button type="button" popovertarget="add-connector">Add connector</button>
+{{if not .ReadOnly}}<button type="button" popovertarget="add-connector">Add connector</button>
 </div>
 <div class="connector-popover" id="add-connector" popover role="dialog" aria-labelledby="add-connector-title">
 <h3 id="add-connector-title" tabindex="-1" autofocus>Add connector</h3>
@@ -61,7 +63,7 @@
 {{template "csrf" .}}{{template "transportFields" (newDestination)}}
 <div class="actions"><button>Add connector</button><button type="button" class="quiet" popovertarget="add-connector" popovertargetaction="hide">Close</button></div>
 </form>
-</div>
+</div>{{else}}</div>{{end}}
 {{if .Connectors}}
 <table class="connectors">
 <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Used by</th><th scope="col"><span class="vh">Actions</span></th></tr></thead>
@@ -72,7 +74,7 @@
 <td>{{if eq .Kind "webhook"}}Webhook{{else if eq .Kind "mammoth"}}Mammoth Mail{{else if eq .Kind "telegram"}}Telegram{{else}}{{.Kind}}{{end}}</td>
 <td>{{if .UsedBy}}{{.UsedBy}}{{else}}<span class="muted">None</span>{{end}}</td>
 <td class="end">
-<button type="button" class="quiet small" popovertarget="edit-{{.ID}}" aria-label="Edit {{.Name}}">Edit</button>
+{{if not $.ReadOnly}}<button type="button" class="quiet small" popovertarget="edit-{{.ID}}" aria-label="Edit {{.Name}}">Edit</button>
 <div class="connector-popover" id="edit-{{.ID}}" popover role="dialog" aria-labelledby="edit-{{.ID}}-title">
 <h3 id="edit-{{.ID}}-title" tabindex="-1" autofocus>Edit {{.Name}}</h3>
 <form method="post" action="/system/connectors/{{.ID}}" class="stack dest">
@@ -83,33 +85,34 @@
 {{if not .UsedBy}}<button class="danger" name="op" value="delete" formnovalidate>Delete</button>{{end}}
 </div>
 </form>
-</div>
+</div>{{end}}
 </td>
 </tr>
 {{end}}
 </tbody>
 </table>
-<form method="post" action="/system/connectors/default" class="inline connector-default">
+{{if not .ReadOnly}}<form method="post" action="/system/connectors/default" class="inline connector-default">
 {{template "csrf" .}}
 <label>System default connector <select name="connector">
 <option value="">No default</option>
 {{range .Connectors}}<option value="{{.ID}}" {{if .IsDefault}}selected{{end}}>{{.Name}}</option>{{end}}
 </select></label>
 <button class="quiet">Save default</button>
-</form>
+</form>{{end}}
 {{else}}
-<p class="empty">No connectors yet. Add one to send alerts from any product.</p>
+<p class="empty">No connectors yet. {{if not .ReadOnly}}Add one to send alerts from any product.{{end}}</p>
 {{end}}
 </section>
 {{end}}
 
+
 {{define "systemDefaults"}}
 <section id="defaults" aria-labelledby="defaults-h">
 <h2 id="defaults-h">Defaults for all products</h2>
-<form method="post" action="/settings" class="stack">
-{{template "csrf" .}}{{template "settingFields" (pair .Global .Global false)}}
+{{if not .ReadOnly}}<form method="post" action="/settings" class="stack">
+{{template "csrf" .}}{{template "settingFields" (pair .Global .Global false .ReadOnly)}}
 <div class="actions"><button>Save defaults</button></div>
-</form>
+</form>{{else}}{{template "settingFieldsReadOnly" (pair .Global .Global false .ReadOnly)}}{{end}}
 </section>
 {{end}}
 
@@ -117,10 +120,10 @@
 <section class="system-redirect" id="redirect" aria-labelledby="redirect-h">
 <h2 id="redirect-h">Public root redirect</h2>
 <p class="hint">Visitors to the collection server's root URL will be temporarily redirected. Leave blank to return 404.</p>
-<form method="post" action="/system/redirect" class="stack">{{template "csrf" .}}
+{{if not .ReadOnly}}<form method="post" action="/system/redirect" class="stack">{{template "csrf" .}}
 <label>Redirect URL <input type="url" name="url" value="{{.RedirectURL}}" maxlength="2048" placeholder="https://example.com/"></label>
 <div class="actions"><button>Save redirect</button></div>
-</form>
+</form>{{else}}<p><code class="break">{{if .RedirectURL}}{{.RedirectURL}}{{else}}No redirect set{{end}}</code></p>{{end}}
 </section>
 {{end}}
 
@@ -128,7 +131,7 @@
 <section class="section" id="notifications" aria-labelledby="notifications-h">
 <h2 id="notifications-h">Alerts</h2>
 {{if .Connectors}}
-<form method="post" action="{{.Base}}/connector" class="stack alert-rules">
+{{if not .ReadOnly}}<form method="post" action="{{.Base}}/connector" class="stack alert-rules">
 {{template "csrf" .}}
 <div class="grid">
 {{range alertEvents}}
@@ -144,20 +147,23 @@
 <div class="actions"><button>Save alert rules</button> <a href="/system/connectors">Manage connectors</a></div>
 </form>
 {{else}}
-<p class="muted">To share an alert destination across products, <a href="/system/connectors">add a connector in System</a>.</p>
+<dl class="facts">{{range alertEvents}}<div><dt>{{.Label}}</dt><dd>{{with index $.AlertRules.Choices .Kind}}{{if eq . "default"}}System default ({{$.DefaultConnector}}){{else}}<code>{{.}}</code>{{end}}{{else}}<span class="muted">Off</span>{{end}}</dd></div>{{end}}</dl>
+{{end}}
+{{else}}
+<p class="muted">{{if not .ReadOnly}}To share an alert destination across products, <a href="/system/connectors">add a connector in System</a>.{{else}}No connectors are shared with this product.{{end}}</p>
 {{end}}
 {{range .Destinations}}
 <details class="disclosure">
 <summary><strong>{{.Name}}</strong> <span class="stamp">{{.Kind}}</span> <span class="muted">{{join .Events ", "}}</span></summary>
-<form method="post" action="{{$.Base}}/destinations/{{.ID}}" class="stack dest">
+{{if not $.ReadOnly}}<form method="post" action="{{$.Base}}/destinations/{{.ID}}" class="stack dest">
 {{template "csrf" $}}{{template "destinationFields" .}}
 <div class="actions"><button name="op" value="save">Save</button><button class="danger" name="op" value="delete" formnovalidate>Delete</button></div>
-</form></details>{{end}}
-<details class="disclosure" {{if and (not .Destinations) (not .AlertRules.Choices)}}open{{end}}><summary>Add product-only destination</summary>
+</form>{{end}}</details>{{end}}
+{{if not .ReadOnly}}<details class="disclosure" {{if and (not .Destinations) (not .AlertRules.Choices)}}open{{end}}><summary>Add product-only destination</summary>
 <form method="post" action="{{.Base}}/destinations" class="stack dest">
 {{template "csrf" .}}{{template "newDestinationFields" .}}
 <div class="actions"><button>Add destination</button></div>
-</form></details>
+</form></details>{{end}}
 <h3>Recent alerts</h3>{{template "deliveries" .Deliveries}}
 </section>{{end}}
 

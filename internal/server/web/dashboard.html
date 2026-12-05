@@ -58,6 +58,7 @@
 
 {{define "home"}}
 <h1 class="page-title">Products</h1>
+{{if .ReadOnly}}{{template "readOnly" .}}{{end}}
 {{if .Summaries}}<div class="scroll"><table>
 <thead><tr><th scope="col">Product</th><th scope="col">Slug</th><th scope="col" class="num">Reporting, 7 days</th><th scope="col" class="num">Unread feedback</th><th scope="col" class="product-links-heading">Go to</th></tr></thead>
 <tbody>{{range .Summaries}}<tr>
@@ -73,26 +74,27 @@
 </nav></td>
 </tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">No products yet. Create one, then point an SDK at its slug.</p>{{end}}
-<section class="section">
+{{if not .ReadOnly}}<section class="section">
 <h2>New product</h2>
 <form method="post" action="/products" class="inline">
 {{template "csrf" .}}<label>Name <input name="name" required maxlength="100"></label>
 <label>Slug <input name="slug" required maxlength="48" pattern="[a-z0-9]([a-z0-9\-]{0,46}[a-z0-9])?" spellcheck="false" placeholder="lowercase-and-dashes"></label>
 <button>Create product</button>
 </form>
-</section>
+</section>{{end}}
 {{end}}
 
 {{define "tokens"}}
 <h1 class="page-title">API tokens</h1>
+{{if .ReadOnly}}{{template "readOnly" .}}{{end}}
 {{if .Tokens}}<div class="scroll"><table>
 <thead><tr><th scope="col">Name</th><th scope="col">Access</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="vh">Status</span></th></tr></thead>
 <tbody>{{range .Tokens}}<tr {{if .Revoked}}class="cancelled"{{end}}>
 <td class="strong">{{.Name}}</td><td>{{if .Write}}Read and write{{else}}Read only{{end}}</td><td>{{stamp .Created}}</td><td>{{stamp .LastUsed}}</td><td>{{stamp .Expires}}</td>
-<td class="end">{{if .Revoked}}<span class="stamp off">Revoked {{stamp .Revoked}}</span>{{else}}<form method="post" action="/tokens/{{.ID}}/revoke">{{template "csrf" $}}<button class="small danger">Revoke</button></form>{{end}}</td>
+<td class="end">{{if .Revoked}}<span class="stamp off">Revoked {{stamp .Revoked}}</span>{{else if not $.ReadOnly}}<form method="post" action="/tokens/{{.ID}}/revoke">{{template "csrf" $}}<button class="small danger">Revoke</button></form>{{end}}</td>
 </tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">No tokens. Tokens let scripts read or change products through the admin API.</p>{{end}}
-<section class="section">
+{{if not .ReadOnly}}<section class="section">
 <h2>New token</h2>
 <form method="post" action="/tokens" class="inline">
 {{template "csrf" .}}<label>Name <input name="name" required maxlength="100"></label>
@@ -100,7 +102,7 @@
 <label>Expires (UTC, optional) <input type="date" name="expires"></label>
 <button>Create token</button>
 </form>
-</section>
+</section>{{end}}
 {{end}}
 
 {{define "secret"}}
@@ -110,25 +112,39 @@
 <p><a class="button" href="/tokens">Done</a></p>
 {{end}}
 
+{{define "readOnly"}}<p class="readonly-note" role="status">Signed in with a read-only API token, so this dashboard shows data only. Its forms and controls are hidden; use a read-and-write token or the dashboard sign-in to change anything.</p>{{end}}
+
 {{define "settingFields"}}
 <fieldset class="group"><legend>Collection</legend>
 <div class="grid">
-<label>Telemetry <select name="telemetry"><option value="">{{if .Inherit}}Inherit{{else}}Not set{{end}}</option><option value="true" {{if eq (yesno .S.Telemetry) "true"}}selected{{end}}>On</option><option value="false" {{if eq (yesno .S.Telemetry) "false"}}selected{{end}}>Off</option></select></label>
-<label>Feedback <select name="feedback"><option value="">{{if .Inherit}}Inherit{{else}}Not set{{end}}</option><option value="true" {{if eq (yesno .S.Feedback) "true"}}selected{{end}}>On</option><option value="false" {{if eq (yesno .S.Feedback) "false"}}selected{{end}}>Off</option></select></label>
-{{range settings "limits" .S .D}}{{template "numberField" .}}{{end}}
+<label>Telemetry <select name="telemetry" {{if .ReadOnly}}disabled{{end}}><option value="">{{if .Inherit}}Inherit{{else}}Not set{{end}}</option><option value="true" {{if eq (yesno .S.Telemetry) "true"}}selected{{end}}>On</option><option value="false" {{if eq (yesno .S.Telemetry) "false"}}selected{{end}}>Off</option></select></label>
+<label>Feedback <select name="feedback" {{if .ReadOnly}}disabled{{end}}><option value="">{{if .Inherit}}Inherit{{else}}Not set{{end}}</option><option value="true" {{if eq (yesno .S.Feedback) "true"}}selected{{end}}>On</option><option value="false" {{if eq (yesno .S.Feedback) "false"}}selected{{end}}>Off</option></select></label>
+{{range settings "limits" .S .D .ReadOnly}}{{template "numberField" .}}{{end}}
 </div></fieldset>
 <fieldset class="group"><legend>Retention</legend>
-<div class="grid">{{range settings "retention" .S .D}}{{template "numberField" .}}{{end}}</div>
+<div class="grid">{{range settings "retention" .S .D .ReadOnly}}{{template "numberField" .}}{{end}}</div>
 </fieldset>
 <fieldset class="group"><legend>Labels</legend>
 <div class="grid wide">
-<label>Headline environments <input name="headline_environments" value="{{join .S.HeadlineEnvs ", "}}" placeholder="{{if .D.HeadlineEnvs}}{{join .D.HeadlineEnvs ", "}}{{else}}All environments{{end}}"></label>
-<label>Feedback types <input name="feedback_types" value="{{join .S.FeedbackTypes ", "}}" placeholder="{{join .D.FeedbackTypes ", "}}"></label>
+<label>Headline environments <input name="headline_environments" value="{{join .S.HeadlineEnvs ", "}}" placeholder="{{if .D.HeadlineEnvs}}{{join .D.HeadlineEnvs ", "}}{{else}}All environments{{end}}" {{if .ReadOnly}}disabled{{end}}></label>
+<label>Feedback types <input name="feedback_types" value="{{join .S.FeedbackTypes ", "}}" placeholder="{{join .D.FeedbackTypes ", "}}" {{if .ReadOnly}}disabled{{end}}></label>
 </div>
 <p class="hint">Comma-separated.{{if .Inherit}} Blank fields use the system default shown in grey.{{end}}</p>
 </fieldset>
 {{end}}
-{{define "numberField"}}<label>{{.Label}} <span class="unit-input"><input type="number" name="{{.Key}}" min="{{.Min}}" max="{{.Max}}" placeholder="{{.Default}}" value="{{.Value}}"><span class="unit">{{.Unit}}</span></span></label>{{end}}
+{{/* The same settings, shown as text when the dashboard is read only. */}}
+{{define "settingFieldsReadOnly"}}
+<dl class="facts">
+{{with .S}}<div><dt>Telemetry</dt><dd>{{if .Telemetry}}{{if eq (yesno .Telemetry) "true"}}On{{else}}Off{{end}}{{else}}{{if $.Inherit}}<span class="muted">Inherited</span>{{else}}<span class="muted">Not set</span>{{end}}{{end}}</dd></div>
+<div><dt>Feedback</dt><dd>{{if .Feedback}}{{if eq (yesno .Feedback) "true"}}On{{else}}Off{{end}}{{else}}{{if $.Inherit}}<span class="muted">Inherited</span>{{else}}<span class="muted">Not set</span>{{end}}{{end}}</dd></div>{{end}}
+{{range settings "limits" .S .D .ReadOnly}}<div><dt>{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{else}}<span class="muted">Inherited</span>{{end}} <span class="muted">{{.Unit}}</span></dd></div>{{end}}
+{{range settings "retention" .S .D .ReadOnly}}<div><dt>{{.Label}}</dt><dd>{{if .Value}}{{.Value}}{{else}}<span class="muted">Inherited</span>{{end}} <span class="muted">{{.Unit}}</span></dd></div>{{end}}
+<div class="full"><dt>Headline environments</dt><dd>{{if .S.HeadlineEnvs}}{{join .S.HeadlineEnvs ", "}}{{else}}<span class="muted">All environments</span>{{end}}</dd></div>
+<div class="full"><dt>Feedback types</dt><dd>{{if .S.FeedbackTypes}}{{join .S.FeedbackTypes ", "}}{{else}}<span class="muted">Not set</span>{{end}}</dd></div>
+</dl>
+{{end}}
+
+{{define "numberField"}}<label>{{.Label}} <span class="unit-input"><input type="number" name="{{.Key}}" min="{{.Min}}" max="{{.Max}}" placeholder="{{.Default}}" value="{{.Value}}"{{if .ReadOnly}} disabled{{end}}><span class="unit">{{.Unit}}</span></span></label>{{end}}
 
 {{define "productSettings"}}
 <h2 class="page-title">Settings</h2>
@@ -137,26 +153,27 @@
 <a href="{{.Base}}/settings/alerts" {{if eq .SettingsSection "alerts"}}aria-current="page"{{end}}>Alerts</a>
 <a href="{{.Base}}/settings/delete" {{if eq .SettingsSection "delete"}}aria-current="page"{{end}}>Delete product</a>
 </nav>
+{{if .ReadOnly}}{{template "readOnly" .}}{{end}}
 {{if eq .SettingsSection ""}}
-<form method="post" action="{{.Base}}/settings" class="stack">
+{{if not .ReadOnly}}<form method="post" action="{{.Base}}/settings" class="stack">
 {{template "csrf" .}}
 <fieldset class="group"><legend>Product</legend>
-<div class="grid"><label>Name <input name="name" value="{{.Product.Name}}" required maxlength="100"></label>
+<div class="grid"><label>Name <input name="name" value="{{.Product.Name}}" required maxlength="100" {{if .ReadOnly}}disabled{{end}}></label>
 <label>Slug <input value="{{.Product.Slug}}" disabled></label></div>
 </fieldset>
-{{template "settingFields" (pair .Product.Settings .Global true)}}
-<div class="actions"><button>Save settings</button></div>
-</form>
+{{template "settingFields" (pair .Product.Settings .Global true .ReadOnly)}}
+{{if not .ReadOnly}}<div class="actions"><button>Save settings</button></div>{{end}}
+</form>{{else}}{{template "settingFieldsReadOnly" (pair .Product.Settings .Global true .ReadOnly)}}{{end}}
 {{else if eq .SettingsSection "alerts"}}
 {{template "notifications" .}}
 {{else if eq .SettingsSection "delete"}}
-<details class="group danger-zone"><summary>Delete this product</summary>
+{{if not .ReadOnly}}<details class="group danger-zone"><summary>Delete this product</summary>
 <form method="post" action="{{.Base}}/delete" class="stack">
 {{template "csrf" .}}
 <p>This permanently deletes <strong>{{.Product.Name}}</strong> with all its installations, telemetry, metrics, feedback and destinations. It cannot be undone.</p>
 <label>Type the product name to confirm: <code>{{.Product.Name}}</code> <input name="confirm" autocomplete="off" required></label>
 <div class="actions"><button class="danger big">Permanently delete {{.Product.Name}}</button></div>
-</form></details>
+</form></details>{{else}}<p class="empty">Deleting a product needs a read and write token or the dashboard sign-in.</p>{{end}}
 {{end}}
 {{end}}
 
@@ -177,6 +194,7 @@
 </details>{{end}}
 
 {{define "overview"}}
+{{if .ReadOnly}}{{template "readOnly" .}}{{end}}
 <div class="toolbar">{{template "window" .}}</div>
 <div class="lead">
 <section aria-labelledby="reporting">
@@ -232,6 +250,7 @@
 {{define "status"}}{{if .Blocked}}<span class="stamp bad">Blocked</span>{{else if .Excluded}}<span class="stamp off">Excluded</span>{{else if .LastTelemetry}}Reporting{{else}}<span class="muted">Feedback only</span>{{end}}{{end}}
 
 {{define "installations"}}
+{{if .ReadOnly}}{{template "readOnly" .}}{{end}}
 <div class="toolbar">
 <form class="inline" method="get">{{template "environment" .}}<button class="quiet">Filter</button></form>
 <a class="export" href="{{.Base}}/export/installations?{{.Query.Encode}}">Export CSV</a>
@@ -245,6 +264,7 @@
 {{template "pageLinks" .}}{{end}}
 
 {{define "installation"}}
+{{if .ReadOnly}}{{template "readOnly" .}}{{end}}
 {{with .Installation}}
 <div class="title-row"><h2 class="page-title">Installation <code>{{short .Fingerprint}}</code></h2>{{template "status" .}}</div>
 <div class="detail">
@@ -261,22 +281,22 @@
 <div><dt>Consent</dt><dd>{{if .ConsentLevel}}Level {{.ConsentLevel}}, policy {{.ConsentVersion}}{{else}}—{{end}}</dd></div>
 <div class="full"><dt>Fingerprint</dt><dd><code class="break">{{.Fingerprint}}</code></dd></div>
 </dl>
-<form method="post" class="side stack">
+{{if not $.ReadOnly}}<form method="post" class="side stack">
 {{template "csrf" $}}
 <label>Name <input name="name" maxlength="100" value="{{.Name}}"></label>
 <label class="check"><input type="checkbox" name="blocked" value="1" {{if .Blocked}}checked{{end}}> Block new submissions</label>
 <label class="check"><input type="checkbox" name="excluded" value="1" {{if .Excluded}}checked{{end}}> Exclude from charts and counts</label>
 <label>Note <textarea name="note" maxlength="1000" rows="3">{{.Note}}</textarea></label>
 <div class="actions"><button name="op" value="save">Save</button></div>
-</form>
+</form>{{end}}
 </div>
-<details class="group danger-zone"><summary>Delete this installation</summary>
+{{if not $.ReadOnly}}<details class="group danger-zone"><summary>Delete this installation</summary>
 <form method="post" class="stack">
 {{template "csrf" $}}
 <input type="hidden" name="op" value="delete">
 <p>This permanently deletes installation <code>{{short .Fingerprint}}</code> with all its telemetry, reports and feedback links. It cannot be undone.</p>
 <div class="actions"><button class="danger big">Permanently delete installation {{short .Fingerprint}}</button></div>
-</form></details>
+</form></details>{{end}}
 {{end}}
 <section class="section"><h2>Reports</h2>
 {{if .History}}<div class="scroll"><table class="dense">
@@ -286,6 +306,7 @@
 {{template "pageLinks" .}}</section>{{end}}
 
 {{define "metrics"}}
+{{if .ReadOnly}}{{template "readOnly" .}}{{end}}
 <div class="toolbar"><span></span><a class="export" href="{{.Base}}/export/metrics">Export CSV</a></div>
 {{if .Metrics}}<div class="scroll"><table>
 <thead><tr><th scope="col">Metric</th><th scope="col">Type</th><th scope="col">Aggregation</th><th scope="col">Last seen</th><th scope="col">Collection</th></tr></thead>
@@ -293,14 +314,15 @@
 <td><a class="strong" href="{{$.Base}}/metrics/{{.Name}}">{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Name}}{{end}}</a>{{if .DisplayName}} <code class="muted">{{.Name}}</code>{{end}}</td><td>{{.Kind}}</td>
 <td>{{if .Aggregation}}{{.Aggregation}}{{else}}<span class="muted">Not set</span>{{end}}</td><td>{{stamp .Last}}</td><td>{{if .Enabled}}On{{else}}<span class="stamp off">Off</span>{{end}}</td></tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">Number and true/false metrics appear here as reports arrive. Text metrics need an allowed list of values first.</p>{{end}}
-<details class="section disclosure">
+{{if not .ReadOnly}}<details class="section disclosure">
 <summary>Allow a text metric</summary>
 <form method="post" action="{{.Base}}/metrics/_allowlist" class="inline">{{template "csrf" .}}
 <label>Metric name <input name="name" required maxlength="64"></label>
 <label>Allowed values <input name="categories" required placeholder="a, b, c"></label><button>Add metric</button>
-</form></details>{{end}}
+</form></details>{{end}}{{end}}
 
 {{define "metric"}}
+{{if .ReadOnly}}{{template "readOnly" .}}{{end}}
 <div class="title-row"><h2 class="page-title">{{if .Metric.Metric.DisplayName}}{{.Metric.Metric.DisplayName}}{{else}}{{.Metric.Metric.Name}}{{end}}</h2>{{template "window" .}}</div>
 <div class="detail">
 <section>
@@ -312,7 +334,7 @@
 {{range .Metric.Distribution}}<tr><td>{{bin .Label $.Metric.Metric}}</td><td class="num">{{.Count}}</td></tr>{{end}}</tbody></table>
 {{else}}{{template "chart" (plot .Metric.Metric.Name .Metric.Metric.Chart .Metric.Trend)}}{{end}}
 </section>
-<form method="post" class="side stack">{{template "csrf" .}}
+{{if not .ReadOnly}}<form method="post" class="side stack">{{template "csrf" .}}
 {{with .Metric.Metric}}
 <input type="hidden" name="kind" value="{{.Kind}}">
 <label>Display name <input name="display_name" maxlength="100" value="{{.DisplayName}}" placeholder="{{.Name}}"></label>
@@ -331,7 +353,7 @@
 <label class="check"><input type="checkbox" name="headline" value="1" {{if .Headline}}checked{{end}}> Show on overview</label>
 {{if eq .Kind "number"}}<label class="check"><input type="checkbox" name="persistent" value="1" {{if .Persistent}}checked{{end}}> Counter survives restarts</label>{{end}}
 <div class="actions"><button>Save</button></div>{{end}}
-</form>
+</form>{{end}}
 </div>
 <section class="section"><h2>Observations</h2>
 {{if .Metric.History}}<div class="scroll"><table class="dense">
@@ -341,6 +363,7 @@
 {{else}}<p class="empty">No observations in this window.</p>{{end}}{{template "pageLinks" .}}</section>{{end}}
 
 {{define "errors"}}
+{{if .ReadOnly}}{{template "readOnly" .}}{{end}}
 <div class="toolbar">{{template "window" .}}</div>
 {{if .Errors}}<div class="scroll"><table>
 <thead><tr><th scope="col">Code</th><th scope="col" class="num">Increments</th><th scope="col" class="num">Installations</th><th scope="col">First seen</th><th scope="col">Last seen</th><th scope="col">By version</th></tr></thead>
@@ -351,6 +374,7 @@
 {{end}}
 
 {{define "feedback"}}
+{{if .ReadOnly}}{{template "readOnly" .}}{{end}}
 <div class="toolbar">
 <nav class="segments" aria-label="Status">
 <a href="{{.Base}}/feedback" {{if not (.Query.Get "status")}}aria-current="page"{{end}}>All</a>
@@ -369,29 +393,30 @@
 </div>
 {{if .Query.Get "fingerprint"}}<p class="muted">From installation <a href="{{.Base}}/installations/{{.Query.Get "fingerprint"}}"><code>{{short (.Query.Get "fingerprint")}}</code></a> · <a href="{{.Base}}/feedback">Show all</a></p>{{end}}
 {{if .Feedback}}
-<form method="post" id="feedback-selection" class="actions feedback-selection" aria-label="Bulk feedback actions">
+{{if not .ReadOnly}}<form method="post" id="feedback-selection" class="actions feedback-selection" aria-label="Bulk feedback actions">
 {{template "csrf" .}}<span class="muted">With selected</span>
 <button class="quiet small" name="op" value="unread">Mark unread</button>
 <button class="quiet small" name="op" value="archive">Archive</button>
-</form>
+</form>{{end}}
 <div class="scroll"><table class="inbox">
-<thead><tr><th scope="col">Select</th><th scope="col">Subject</th><th scope="col">Type</th><th scope="col">Priority</th><th scope="col">Received</th><th scope="col" class="num">Actions</th></tr></thead>
+<thead><tr>{{if not .ReadOnly}}<th scope="col">Select</th>{{end}}<th scope="col">Subject</th><th scope="col">Type</th><th scope="col">Priority</th><th scope="col">Received</th>{{if not .ReadOnly}}<th scope="col" class="num">Actions</th>{{end}}</tr></thead>
 <tbody>{{range .Feedback}}<tr class="{{.Status}}">
-<td class="feedback-checkbox"><input type="checkbox" form="feedback-selection" name="id" value="{{.ID}}" aria-label="Select {{template "feedbackSubject" .}}"></td>
+{{if not $.ReadOnly}}<td class="feedback-checkbox"><input type="checkbox" form="feedback-selection" name="id" value="{{.ID}}" aria-label="Select {{template "feedbackSubject" .}}"></td>{{end}}
 <td class="subject"><a href="{{$.Base}}/feedback/{{.ID}}">{{template "feedbackSubject" .}}</a>{{if eq .Status "new"}} <span class="stamp due">New</span>{{else if eq .Status "archived"}} <span class="stamp off">Archived</span>{{end}}</td>
 <td>{{.Type}}</td><td>{{if eq .Priority "high"}}<span class="stamp">High</span>{{else}}{{.Priority}}{{end}}</td><td class="nowrap">{{stamp .Received}}</td>
-<td class="end nowrap"><form method="post" aria-label="Actions for {{template "feedbackSubject" .}}">{{template "csrf" $}}<input type="hidden" name="id" value="{{.ID}}">
+{{if not $.ReadOnly}}<td class="end nowrap"><form method="post" aria-label="Actions for {{template "feedbackSubject" .}}">{{template "csrf" $}}<input type="hidden" name="id" value="{{.ID}}">
 <button class="quiet small" name="op" value="unread">Mark unread</button>
 {{if eq .Status "archived"}}<button class="quiet small" name="op" value="unarchive">Unarchive</button>{{else}}<button class="quiet small" name="op" value="archive">Archive</button>{{end}}
-</form></td></tr>{{end}}</tbody></table></div>
+</form></td>{{end}}</tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">No feedback here.</p>{{end}}{{template "pageLinks" .}}{{end}}
 
 {{define "feedbackSubject"}}{{if .Subject}}{{.Subject}}{{else}}Feedback #{{.ID}}{{end}}{{end}}
 
 {{define "message"}}
+{{if .ReadOnly}}{{template "readOnly" .}}{{end}}
 {{with .Message}}
 <div class="title-row"><h2 class="page-title">{{template "feedbackSubject" .}}</h2>{{if eq .Status "archived"}}<span class="stamp off">Archived</span>{{end}}
-<form method="post" class="actions">{{template "csrf" $}}<button class="quiet" name="op" value="unread">Mark unread</button>{{if eq .Status "archived"}}<button class="quiet" name="op" value="unarchive">Unarchive</button>{{else}}<button class="quiet" name="op" value="archive">Archive</button>{{end}}</form></div>
+{{if not $.ReadOnly}}<form method="post" class="actions">{{template "csrf" $}}<button class="quiet" name="op" value="unread">Mark unread</button>{{if eq .Status "archived"}}<button class="quiet" name="op" value="unarchive">Unarchive</button>{{else}}<button class="quiet" name="op" value="archive">Archive</button>{{end}}</form>{{end}}</div>
 <p class="meta">{{.Type}} · {{stamp .Received}} · version {{or .Version "—"}} · <a href="{{$.Base}}/installations/{{.Fingerprint}}">installation <code>{{short .Fingerprint}}</code></a></p>
 <div class="detail">
 <section>
@@ -399,12 +424,12 @@
 {{if .ReplyEmail}}<p><a class="button quiet" href="mailto:{{.ReplyEmail}}">Reply to {{.ReplyEmail}}</a></p>{{end}}
 {{if .Metadata}}<dl class="facts">{{range $key,$label:=.Metadata}}<div><dt>{{$key}}</dt><dd>{{$label}}</dd></div>{{end}}</dl>{{end}}
 </section>
-<form method="post" class="side stack">{{template "csrf" $}}
+{{if not $.ReadOnly}}<form method="post" class="side stack">{{template "csrf" $}}
 <label>Priority <select name="priority">{{range options "low" "normal" "high"}}<option {{if eq . $.Message.Priority}}selected{{end}}>{{.}}</option>{{end}}</select></label>
 <label>Tags <input name="tags" value="{{join .Tags ", "}}" placeholder="Comma-separated"></label>
 <label>Notes <textarea name="notes" maxlength="2000" rows="4">{{.Notes}}</textarea></label>
 <div class="actions"><button name="op" value="save">Save</button><button class="danger" name="op" value="delete">Delete</button></div>
-</form>
+</form>{{end}}
 </div>{{end}}
 <section class="section"><h2>Alerts sent</h2>{{template "deliveries" .Deliveries}}</section>{{end}}
 

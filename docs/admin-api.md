@@ -65,3 +65,9 @@ Errors include `{"code":"invalid_request"}` (400), `invalid_token` (401),
 `read_only_token` (403), `not_found` (404), `resource_limit` (409),
 `narrow_date_range` (422) and `unavailable` (503). An unmatched URL or method
 may return the standard HTTP 404 or 405 response.
+
+A read-only token can also browse the operator dashboard by sending its
+`Authorization: Bearer` header. The same token limits apply: the pages render
+with a read-only notice, write controls are omitted, and any write request
+answers 403 `read_only_token` rather than a generic failure. A browser without
+a sign-in session still gets the sign-in page.

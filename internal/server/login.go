@@ -23,6 +23,10 @@ const (
 
 type sessionCSRFKey struct{}
 
+// sessionWriteKey marks a Bearer-authenticated dashboard request with the
+// token's access level: true for read and write, false for read only.
+type sessionWriteKey struct{}
+
 type operatorSession struct {
 	csrf    string
 	expires time.Time

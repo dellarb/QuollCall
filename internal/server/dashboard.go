@@ -25,8 +25,10 @@ var assets embed.FS
 var dashboard = template.Must(template.New("dashboard").Funcs(template.FuncMap{
 	"stamp": stamp, "short": func(s string) string { return s[:min(len(s), 12)] },
 	"json": jsonText, "number": number, "bin": binLabel, "join": strings.Join, "value": metricValue,
-	"options":  func(values ...string) []string { return values },
-	"settings": settingGroup, "bytes": humanBytes, "route": versionRoute, "share": share, "observed": observed, "pair": func(s, d Settings, inherit bool) settingsPair { return settingsPair{s, d, inherit} },
+	"options": func(values ...string) []string { return values },
+	"settings": func(group string, s, d Settings, readOnly bool) []settingsField {
+		return settingGroup(group, s, d, readOnly)
+	}, "bytes": humanBytes, "route": versionRoute, "share": share, "observed": observed, "pair": func(s, d Settings, inherit, readOnly bool) settingsPair { return settingsPair{s, d, inherit, readOnly} },
 	"subscribed": subscribed, "newDestination": newDestination, "alertEvents": func() any { return alertEvents }, "yesno": func(v *bool) string {
 		if v == nil {
 			return ""
@@ -40,6 +42,7 @@ type dashboardView struct {
 	Page, Title, CSRF, Base, Secret, PublicURL string
 	Username, LoginError, RedirectURL          string
 	OriginUnset                                bool
+	ReadOnly                                   bool
 	Product                                    Product
 	Products                                   []Product
 	Global                                     Settings
@@ -79,8 +82,9 @@ type productSummary struct {
 // settingsPair feeds the settings form: values, the defaults they fall back to,
 // and whether a blank value inherits (product) or is simply unset (system).
 type settingsPair struct {
-	S, D    Settings
-	Inherit bool
+	S, D     Settings
+	Inherit  bool
+	ReadOnly bool
 }
 
 // observed totals the error increments in a report.
@@ -111,6 +115,9 @@ func (a *Admin) html(w http.ResponseWriter, r *http.Request, v dashboardView) er
 	v.CSRF, _ = r.Context().Value(sessionCSRFKey{}).(string)
 	v.PublicURL = a.publicURL
 	v.OriginUnset = a.origin == ""
+	if writable, ok := r.Context().Value(sessionWriteKey{}).(bool); ok {
+		v.ReadOnly = !writable
+	}
 	if v.Product.Slug != "" {
 		v.Base = "/products/" + v.Product.Slug
 	}
@@ -621,6 +628,7 @@ func pageLinks(r *http.Request, p Page, n int) (prev, next string) {
 type settingsField struct {
 	Key, Label, Value, Default, Group, Unit string
 	Min, Max                                int
+	ReadOnly                                bool
 }
 
 func settingFields(s Settings) []settingsField {
@@ -645,13 +653,13 @@ func settingFields(s Settings) []settingsField {
 }
 
 // settingGroup returns one group of fields, each showing the inherited default
-// as its placeholder.
-func settingGroup(group string, s, defaults Settings) []settingsField {
+// as its placeholder. readOnly disables the inputs.
+func settingGroup(group string, s, defaults Settings, readOnly bool) []settingsField {
 	var out []settingsField
 	inherited := settingFields(defaults)
 	for i, f := range settingFields(s) {
 		if f.Group == group {
-			f.Default = inherited[i].Value
+			f.Default, f.ReadOnly = inherited[i].Value, readOnly
 			out = append(out, f)
 		}
 	}

@@ -63,7 +63,12 @@ func (b operatorBrowser) request(method, path string, form url.Values) *http.Req
 }
 
 func bearerRequest(method, path, token, body string) *http.Request {
-	r := httptest.NewRequest(method, "https://admin.example/api/v1/admin"+path, strings.NewReader(body))
+	return bearerAt(method, "/api/v1/admin"+path, token, body)
+}
+
+// bearerAt signs a request for any admin path with a Bearer token.
+func bearerAt(method, path, token, body string) *http.Request {
+	r := httptest.NewRequest(method, "https://admin.example"+path, strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+token)
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
@@ -346,4 +351,55 @@ func TestAdminTokensAndScopes(t *testing.T) {
 	}
 	s.now = func() time.Time { return now.Add(time.Hour) }
 	status(t, a, bearerRequest("GET", "/products", expiring, ""), 401, "invalid_token")
+}
+
+// A read-only token can browse the dashboard with the same access it has on the
+// API: data visible, write forms gone, and refusals named as a read-only token
+// rather than reported as a server fault.
+func TestReadOnlyTokenDashboard(t *testing.T) {
+	beginParallel(t)
+	s, _ := fixture(t)
+	a := adminFixture(t, s)
+	browser := operatorFixture(a)
+	res := call(a, browser.request("POST", "/tokens", url.Values{"_csrf": {browser.csrf}, "name": {"reader"}, "write": {"0"}}))
+	reader := regexp.MustCompile(`qc_[a-zA-Z0-9_-]{43}`).FindString(res.Body.String())
+	if res.Code != 200 || reader == "" {
+		t.Fatalf("token not issued: %d %s", res.Code, res.Body)
+	}
+	pages := map[string]string{
+		"/":                       "Reporting, 7 days",
+		"/tokens":                 "reader",
+		"/system":                 "Last cleanup failure",
+		"/system/defaults":        "Reports per installation",
+		"/system/connectors":      "Connectors",
+		"/system/redirect":        "Public root redirect",
+		"/products/demo/settings": "Reports per installation",
+		"/products/demo/overview": "Reporting installations",
+		"/products/demo/feedback": "Export CSV",
+	}
+	for path, content := range pages {
+		w := call(a, bearerAt("GET", path, reader, ""))
+		body := w.Body.String()
+		if w.Code != 200 || !strings.Contains(body, content) {
+			t.Fatalf("%s: %d %s", path, w.Code, body)
+		}
+		if !strings.Contains(body, "read-only API token") {
+			t.Fatalf("%s: no read-only notice", path)
+		}
+		// Only the shell's sign-out form remains; every write to stored data is gone.
+		if strings.Contains(strings.ReplaceAll(body, `<form method="post" action="/logout">`, ""), `<form method="post"`) {
+			t.Fatalf("%s: read-only dashboard still offers a write form", path)
+		}
+		if strings.Contains(body, "ZgotmplZ") {
+			t.Fatalf("%s: template error", path)
+		}
+	}
+	refusal := call(a, bearerAt("POST", "/products/demo/settings", reader, ""))
+	if refusal.Code != 403 || refusal.Body.String() != "read only token\n" {
+		t.Fatalf("read-only refusal: %d %q", refusal.Code, refusal.Body.String())
+	}
+	// The operator's own session is unaffected by the read-only path.
+	if w := call(a, browser.request("GET", "/system/defaults", nil)); w.Code != 200 || !strings.Contains(w.Body.String(), `<form method="post" action="/settings"`) {
+		t.Fatalf("operator defaults: %d %s", w.Code, w.Body)
+	}
 }

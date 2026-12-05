@@ -69,6 +69,19 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.login(w, r)
 		return
 	}
+	// A Bearer token carries the token's own access level, so a read-only token
+	// sees a read-only dashboard instead of a refusal. Anything else is a plain
+	// browser request without a session, which gets the sign-in page.
+	if hasBearer(r) {
+		writable, err := a.store.checkBearer(ctx, r)
+		if err != nil {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			adminError(w, err, false)
+			return
+		}
+		a.dashboard(w, r, "", writable)
+		return
+	}
 	id := cookieValue(r, sessionCookie)
 	csrf := a.sessions.csrf(id)
 	if csrf == "" {
@@ -100,7 +113,33 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	a.uiMux.ServeHTTP(w, r.WithContext(context.WithValue(ctx, sessionCSRFKey{}, csrf)))
+	a.dashboard(w, r, csrf, true)
+}
+
+// dashboard serves the admin UI. A browser sign-in carries a CSRF token and
+// may write; a Bearer token carries neither and writes only when it is writable.
+func (a *Admin) dashboard(w http.ResponseWriter, r *http.Request, csrf string, writable bool) {
+	if !writable && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		adminError(w, deny(http.StatusForbidden, "read_only_token"), false)
+		return
+	}
+	ctx := context.WithValue(r.Context(), sessionWriteKey{}, writable)
+	if csrf != "" {
+		ctx = context.WithValue(ctx, sessionCSRFKey{}, csrf)
+	}
+	a.uiMux.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// hasBearer reports whether the request presents a Bearer credential, which is
+// how API tokens reach the dashboard. Other Authorization schemes (Basic, for
+// instance) belong to proxies and are treated as no credential at all.
+func hasBearer(r *http.Request) bool {
+	values := r.Header.Values("Authorization")
+	if len(values) != 1 {
+		return false
+	}
+	scheme, _, cut := strings.Cut(values[0], " ")
+	return cut && strings.EqualFold(scheme, "bearer")
 }
 
 func (a *Admin) checkForm(w http.ResponseWriter, r *http.Request) error {
