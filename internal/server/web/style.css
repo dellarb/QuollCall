@@ -171,6 +171,9 @@ tr.cancelled td:first-child, tr.cancelled td:first-child a { text-decoration: li
 .inbox tr:has(:checked) { background: var(--blue-soft); }
 .inbox tr.new .subject a { font-weight: 700; }
 .inbox tr.archived td { color: var(--ink-3); }
+/* One action button per row slot, so the columns line up whatever the status. */
+.inbox .row-actions { display: grid; grid-template-columns: repeat(2, 8.5rem); gap: .35rem; justify-content: end; }
+.inbox .row-actions button { width: 100%; }
 .pairs span, .versions span { display: inline-block; margin-right: .9rem; white-space: nowrap; }
 a.due { display: inline-block; min-width: 1.8rem; padding: 0 .4rem; background: var(--yellow); color: var(--ink); text-align: center; font-weight: 700; text-decoration: none; border-radius: 2px; }
 

@@ -405,7 +405,7 @@
 <td class="subject"><a href="{{$.Base}}/feedback/{{.ID}}">{{template "feedbackSubject" .}}</a>{{if eq .Status "new"}} <span class="stamp due">New</span>{{else if eq .Status "archived"}} <span class="stamp off">Archived</span>{{end}}</td>
 <td>{{.Type}}</td><td>{{if eq .Priority "high"}}<span class="stamp">High</span>{{else}}{{.Priority}}{{end}}</td><td class="nowrap">{{stamp .Received}}</td>
 {{if not $.ReadOnly}}<td class="end nowrap"><form method="post" aria-label="Actions for {{template "feedbackSubject" .}}">{{template "csrf" $}}<input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="back" value="{{$.Base}}/feedback?{{$.Query.Encode}}">
-{{template "feedbackActions" .Status}}</form></td>{{end}}</tr>{{end}}</tbody></table></div>
+{{template "feedbackRowActions" .Status}}</form></td>{{end}}</tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">No feedback here.</p>{{end}}{{template "pageLinks" .}}{{end}}
 
 {{/* The buttons that make sense for the selected status: archiving from the
@@ -416,6 +416,14 @@ The bulk bar passes one status; a row passes its own. */}}
 {{else if eq . "new"}}<button class="quiet small" name="op" value="read">Mark read</button><button class="quiet small" name="op" value="archive">Archive</button>
 {{else if eq . "read"}}<button class="quiet small" name="op" value="unread">Mark unread</button><button class="quiet small" name="op" value="archive">Archive</button>
 {{else}}<button class="quiet small" name="op" value="read">Mark read</button><button class="quiet small" name="op" value="archive">Archive</button>{{end}}{{end}}
+
+{{/* The same buttons in a fixed two-slot grid: a status with one action keeps
+the other slot empty so every row's buttons sit in the same place. */}}
+{{define "feedbackRowActions"}}<span class="row-actions">
+{{if eq . "archived"}}<button class="quiet small" name="op" value="unarchive">Unarchive</button>
+{{else if eq . "read"}}<button class="quiet small" name="op" value="unread">Mark unread</button><button class="quiet small" name="op" value="archive">Archive</button>
+{{else}}<button class="quiet small" name="op" value="read">Mark read</button><button class="quiet small" name="op" value="archive">Archive</button>{{end}}
+</span>{{end}}
 
 {{define "feedbackSubject"}}{{if .Subject}}{{.Subject}}{{else}}Feedback #{{.ID}}{{end}}{{end}}
 
